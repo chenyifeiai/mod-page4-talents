@@ -1,0 +1,139 @@
+#
+# Soulcore Page 4 Talents — Configuration template (Step 1 skeleton)
+#
+# Ref: modules/mod-reagent-bank/conf/reagent_bank.conf.dist:1-17
+#
+
+[worldserver]
+
+########################################
+# Page 4 Talents Config
+########################################
+#
+#    Page4Talents.Enable
+#        Description: Enable the Page 4 talents authoritative ledger module.
+#        Default:     1 - Enabled
+#                     0 - Disabled
+#
+
+Page4Talents.Enable = 1
+
+#
+#    Page4Talents.LogVerbose
+#        Description: Emit verbose ledger debug/audit logs (load, validate, reset, spec switch).
+#        Default:     0 - Disabled
+#                     1 - Enabled
+#
+
+Page4Talents.LogVerbose = 0
+
+#
+#    Page4Talents.LearnCooldownMs
+#        Description: Shared per-player cooldown (milliseconds) for learn and reset mutations
+#                     to mitigate world-thread stall risk from synchronous DB commits.
+#                     0 disables cooldown; noResetCost resets (GM / AT_LOGIN_RESET_TALENTS) are exempt.
+#        Default:     250
+#
+
+Page4Talents.LearnCooldownMs = 250
+
+#
+#    Page4Talents.SlowCommitWarnMs
+#        Description: Log a LOG_WARN alert when a synchronous Page 4 DB commit takes longer
+#                     than this threshold (milliseconds). 0 disables slow-commit warnings.
+#        Default:     50
+#
+
+Page4Talents.SlowCommitWarnMs = 50
+
+#
+#    Page4Talents.PendingResetRetryInitialSec
+#        Description: Initial backoff delay (seconds) for retrying pending Page 4 reset
+#                     compensation rows in character_page4_pending_reset.
+#                     Doubles exponentially per failed attempt until capped by PendingResetRetryMaxSec.
+#                     NOTE: Completed compensation MUST NOT charge the player gold again.
+#        Default:     5
+#
+
+Page4Talents.PendingResetRetryInitialSec = 5
+
+#
+#    Page4Talents.PendingResetRetryMaxSec
+#        Description: Maximum backoff delay cap (seconds) for pending Page 4 reset compensation retries.
+#        Default:     300
+#
+
+Page4Talents.PendingResetRetryMaxSec = 300
+
+#
+#    Page4Talents.PendingResetScanIntervalMs
+#        Description: WorldScript::OnUpdate throttle interval (milliseconds) for scanning the
+#                     pending Page 4 reset compensation queue. Queue-empty fast path has zero overhead.
+#        Default:     1000
+#
+
+Page4Talents.PendingResetScanIntervalMs = 1000
+
+#
+#    Page4Talents.ShamanStancePollIntervalMs
+#        Description: WorldScript::OnUpdate low-frequency throttle interval (milliseconds) for
+#                     rechecking ONLY stance-active Shaman players' Rockbiter temp enchant
+#                     (exact 8 EnchantIDs) and weapon/shield state. Never scans the whole server.
+#                     Engineering throttle baseline (待确认, not a gameplay balance number).
+#        Default:     2000
+#
+
+Page4Talents.ShamanStancePollIntervalMs = 2000
+
+#
+#    Page4Talents.ShamanStancePollMaxPerTick
+#        Description: Maximum number of stance-active Shaman players rechecked per poll tick.
+#                     Remaining active players carry over via round-robin GUID cursor to the next
+#                     tick (no drops, no tail starvation). Valid range: [1, 4096]; invalid values
+#                     fall back to code default with a LOG_WARN at startup.
+#                     Engineering baseline (待确认, not a gameplay balance number).
+#        Default:     64
+#
+
+Page4Talents.ShamanStancePollMaxPerTick = 64
+
+########################################
+# Initial Balance Coefficients Baseline (Step 2b-1 / wired in Step 2b-2)
+# Source: step2_draft/04-proposed-initial-coefficients.md (#948 approved staging baseline)
+# 初始基线非定版；上线前须跑同装备木桩/副本对照表，超线下调系数不改玩法。
+# Defaults match mod-page4-talents/src/Page4TalentCoefficients.h verbatim.
+# Loaded into Page4RuntimeCoefficients by WorldScript::OnAfterConfigLoad.
+########################################
+
+# ---- Mage: Timeweaver ----
+Page4Talents.Mage.DmgCut = 0.45
+Page4Talents.Mage.ConvBase = 0.85
+Page4Talents.Mage.SoftCapBase = 2200
+Page4Talents.Mage.SoftCapSpCoeff = 1.60
+Page4Talents.Mage.SoftCapSlope = 0.25
+Page4Talents.Mage.HardCapSingle = 11000
+Page4Talents.Mage.EvocationConvMult = 0.50
+
+# ---- Death Knight: Necromancer ----
+Page4Talents.DK.BoneBoltSpCoeff = 0.72
+Page4Talents.DK.StrToSpRatio = 0.85
+Page4Talents.DK.RpCap60s = 260
+Page4Talents.DK.PlagueConsumeSec = 3.0
+Page4Talents.DK.PlagueTargetIcdSec = 6.0
+
+# ---- Shaman: Earthwarden ----
+Page4Talents.Shaman.NonArmorDrCap = 0.45
+Page4Talents.Shaman.ThreatMultCap = 2.60
+Page4Talents.Shaman.AoeTargetCap = 6
+Page4Talents.Shaman.ManaCap60sPct = 0.28
+Page4Talents.Shaman.SelfHealCap60sPct = 0.45
+Page4Talents.Shaman.TankHealScale = 0.65
+Page4Talents.Shaman.TankHealPvpMult = 0.75
+
+#
+#    TODO(Step2 / TBD-03, TBD-04): Minimum client version gate
+#        Principle (TBD-04): Old clients will be blocked at login to force patch update.
+#        Not implemented in Step 1. Minimum client version string pending Step 2 audit;
+#        do NOT fabricate a version number here.
+#
+# Page4Talents.MinClientVersion = ""
