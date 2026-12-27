@@ -80,6 +80,14 @@ local function getPlayerClassId()
     return 0
 end
 
+local function getClassMeta()
+    local C = getCfg()
+    if C and C.CLASS_META then
+        return C.CLASS_META[getPlayerClassId()]
+    end
+    return nil
+end
+
 local function getActiveTree()
     local C = getCfg()
     if not C or not C.TREES then return nil end
@@ -311,56 +319,88 @@ local function showNodeTooltip(btn)
     if not nd then return end
     local C = getCfg()
     local tree = getActiveTree()
-    local treeTitle = (tree and tree.title) or "进阶"
+    local meta = getClassMeta()
+    local treeTitle = (tree and tree.title) or (meta and meta.title) or "进阶"
     local rk = btn.curRank or 0
+    local maxRk = nd.maxRank or 1
     local s = LastState
 
     GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
     GameTooltip:ClearLines()
 
-    -- Native WotLK Talent Tooltip Header: White Name + White "等级 X/Y"
+    -- 1. Official Blizzard Talent Header: White Name + White "等级 X/Y"
     GameTooltip:AddLine(nd.name, 1.0, 1.0, 1.0)
     local rankFmt = _G.TOOLTIP_TALENT_RANK or "等级 %d/%d"
-    GameTooltip:AddLine(string.format(rankFmt, rk, nd.maxRank), 1.0, 1.0, 1.0)
+    GameTooltip:AddLine(string.format(rankFmt, rk, maxRk), 1.0, 1.0, 1.0)
 
-    -- Unmet requirements in classic Blizzard red (1.0, 0.1, 0.1), just like GameTooltip:SetTalent
+    -- 2. Active Spell Header Lines (Cast time / Cost / Range / Cooldown), identical to WotLK active talents
+    if nd.spellMeta then
+        if nd.spellMeta.left and nd.spellMeta.right then
+            GameTooltip:AddDoubleLine(nd.spellMeta.left, nd.spellMeta.right, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+        elseif nd.spellMeta.left then
+            GameTooltip:AddLine(nd.spellMeta.left, 1.0, 1.0, 1.0)
+        end
+        if nd.spellMeta.line2Left and nd.spellMeta.line2Right then
+            GameTooltip:AddDoubleLine(nd.spellMeta.line2Left, nd.spellMeta.line2Right, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+        elseif nd.spellMeta.line2Right then
+            GameTooltip:AddDoubleLine(" ", nd.spellMeta.line2Right, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+        elseif nd.spellMeta.line2Left then
+            GameTooltip:AddLine(nd.spellMeta.line2Left, 1.0, 1.0, 1.0)
+        end
+    end
+
+    -- 3. Unmet Requirements ONLY when unmet (official Blizzard red 1.0, 0.1, 0.1; zero clutter when met!)
     local isActiveGrp = isViewingActiveTalentGroup()
     local page4Used = (s and isActiveGrp and s.page4Used) or 0
     local reqPts = (C and C.TIER_REQ and C.TIER_REQ[nd.tier]) or 0
 
-    if not isActiveGrp then
-        GameTooltip:AddLine("当前正在查看未激活的副天赋（点击上方【激活这些天赋】后可查看与加点）", 1.0, 0.5, 0.25, true)
-    else
+    if isActiveGrp then
         if s and (not s.isUnlocked or s.isPreviewOnly) then
             local reqLv = (getPlayerClassId() == 6) and ((C and C.DK_UNLOCK_LEVEL) or 55) or ((C and C.UNLOCK_LEVEL) or 30)
             GameTooltip:AddLine(string.format("需要等级 %d", reqLv), 1.0, 0.1, 0.1)
         end
         if page4Used < reqPts then
-            GameTooltip:AddLine(string.format("需要 %d 点%s天赋", reqPts, treeTitle), 1.0, 0.1, 0.1)
+            local reqFmt = _G.TOOLTIP_TALENT_TIER_POINTS or "需要%d点%s系天赋"
+            local ok, line = pcall(string.format, reqFmt, reqPts, treeTitle)
+            GameTooltip:AddLine(ok and line or string.format("需要%d点%s天赋", reqPts, treeTitle), 1.0, 0.1, 0.1)
         end
         if nd.prereq and nd.prereq > 0 and not btn.prereqMet then
-            GameTooltip:AddLine(string.format("需要 1 点%s", btn.prereqName or "前置天赋"), 1.0, 0.1, 0.1)
+            GameTooltip:AddLine(string.format("需要1点%s", btn.prereqName or "前置天赋"), 1.0, 0.1, 0.1)
         end
-        if nd.excl and nd.excl > 0 then
-            if btn.exclLocked then
-                GameTooltip:AddLine(string.format("已选择互斥终极天赋：%s", btn.exclName or "另一终极天赋"), 1.0, 0.1, 0.1)
-            else
-                GameTooltip:AddLine(string.format("终极天赋（与【%s】二选一）", btn.exclName or "另一终极天赋"), 1.0, 0.82, 0.0)
-            end
+        if nd.excl and nd.excl > 0 and btn.exclLocked then
+            GameTooltip:AddLine(string.format("无法与%s同时学习", btn.exclName or "同层另一终极天赋"), 1.0, 0.1, 0.1)
         end
-        if rk < nd.maxRank and C and page4Used >= (C.MAX_POINTS or 20) then
-            GameTooltip:AddLine(string.format("本系最多投入 %d 点天赋", C.MAX_POINTS or 20), 1.0, 0.1, 0.1)
-        end
-        if s and s.isOverCapLocked then
-            GameTooltip:AddLine("总天赋点超额锁定（找职业训练师洗天赋即可恢复）", 1.0, 0.1, 0.1, true)
+        if rk < maxRk and C and page4Used >= (C.MAX_POINTS or 20) then
+            GameTooltip:AddLine(string.format("本系最多投入%d点天赋", C.MAX_POINTS or 20), 1.0, 0.1, 0.1)
         end
     end
 
-    -- Classic golden talent spell description
-    GameTooltip:AddLine(nd.desc, 1.0, 0.82, 0.0, true)
+    -- 4. Official Blizzard Dynamic Per-Rank Description (+ "下一等级：" when 0 < rk < maxRank!)
+    local ranks = nd.ranks
+    if type(ranks) == "table" and #ranks > 0 then
+        if rk <= 0 then
+            GameTooltip:AddLine(ranks[1], 1.0, 0.82, 0.0, true)
+        elseif rk < maxRk then
+            GameTooltip:AddLine(ranks[rk] or ranks[1], 1.0, 0.82, 0.0, true)
+            if ranks[rk + 1] then
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine(_G.TOOLTIP_TALENT_NEXT_RANK or "下一等级：", 1.0, 1.0, 1.0)
+                GameTooltip:AddLine(ranks[rk + 1], 1.0, 0.82, 0.0, true)
+            end
+        else
+            GameTooltip:AddLine(ranks[maxRk] or ranks[#ranks], 1.0, 0.82, 0.0, true)
+        end
+    elseif nd.desc then
+        GameTooltip:AddLine(nd.desc, 1.0, 0.82, 0.0, true)
+    end
 
+    if nd.excl and nd.excl > 0 and not btn.exclLocked then
+        GameTooltip:AddLine(string.format("与%s二选一", btn.exclName or "同层另一终极天赋"), 0.75, 0.75, 0.75)
+    end
+
+    -- 5. Official Blizzard Green "点击这里学习" Footer
     if isActiveGrp and btn.canLearn then
-        GameTooltip:AddLine(_G.TOOLTIP_TALENT_LEARN or "点击学习", 0.1, 1.0, 0.1)
+        GameTooltip:AddLine(_G.TOOLTIP_TALENT_LEARN or "点击这里学习", 0.1, 1.0, 0.1)
     end
 
     GameTooltip:Show()
@@ -463,7 +503,8 @@ end
 -- ============================================================================
 local function applyNativeBackground(tree, desaturate)
     if not PlayerTalentFrame then return end
-    local bgName = tree and tree.bgTexture
+    local meta = getClassMeta()
+    local bgName = (tree and tree.bgTexture) or (meta and meta.bgTexture)
     if not bgName and type(GetTalentTabInfo) == "function" then
         local _, _, _, tabBg = GetTalentTabInfo(1, false, false, PlayerTalentFrame.talentGroup or 1)
         bgName = tabBg
@@ -489,7 +530,8 @@ local function updateNativePointsBar(tree)
     if not PlayerTalentFrame then return end
     local isActiveGrp = isViewingActiveTalentGroup()
     local s = LastState
-    local treeTitle = (tree and tree.title) or "进阶"
+    local meta = getClassMeta()
+    local treeTitle = (tree and tree.title) or (meta and meta.title) or "进阶"
     local spent = (s and isActiveGrp and s.page4Used) or 0
 
     local freePts = 0
@@ -748,7 +790,8 @@ local function syncBottomTabStrip()
     end
 
     local tree = getActiveTree()
-    local shortTitle = (tree and tree.shortTab) or "进阶"
+    local meta = getClassMeta()
+    local shortTitle = (tree and tree.shortTab) or (meta and meta.shortTab) or "进阶"
     NativeTab:SetText(shortTitle)
     PanelTemplates_TabResize(NativeTab, 0)
     NativeTab.textWidth = NativeTab:GetTextWidth()

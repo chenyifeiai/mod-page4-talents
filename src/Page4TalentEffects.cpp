@@ -19,6 +19,7 @@
 #include "Page4TalentEffects.h"
 
 #include "Creature.h"
+#include "DBCStores.h"
 #include "Item.h"
 #include "ItemTemplate.h"
 #include "Log.h"
@@ -182,6 +183,41 @@ namespace Page4Talents
                 default:  return { 0, 0 };
             }
         }
+
+        // All 10 classes' native 4th-spec Spellbook SkillLine IDs (SkillLine.dbc 901..910, category 7)
+        constexpr uint16 Page4ClassSkillLineId(uint8 classId)
+        {
+            switch (classId)
+            {
+                case CLASS_WARRIOR:      return 901;
+                case CLASS_PALADIN:      return 902;
+                case CLASS_HUNTER:       return 903;
+                case CLASS_ROGUE:        return 904;
+                case CLASS_PRIEST:       return 905;
+                case CLASS_DEATH_KNIGHT: return 906;
+                case CLASS_SHAMAN:       return 907;
+                case CLASS_MAGE:         return 908;
+                case CLASS_WARLOCK:      return 909;
+                case CLASS_DRUID:        return 910;
+                default:                 return 0;
+            }
+        }
+
+        void EnsurePage4ClassSkillLine(Player* player)
+        {
+            if (!player)
+                return;
+
+            uint16 const skillId = Page4ClassSkillLineId(player->getClass());
+            if (skillId == 0 || !sSkillLineStore.LookupEntry(skillId))
+                return;
+
+            if (!player->HasSkill(skillId))
+            {
+                uint16 const maxVal = std::max<uint16>(1, player->GetMaxSkillValueForLevel());
+                player->SetSkill(skillId, 0, maxVal, maxVal);
+            }
+        }
     }
 
     void Page4EffectStateMgr::RemoveSpecEffects(Player* player, uint8 /*spec*/)
@@ -218,10 +254,15 @@ namespace Page4Talents
         if (IsRegisteredSpell(passiveAuraId) && !player->HasAura(passiveAuraId))
             player->AddAura(passiveAuraId, player);
 
+        EnsurePage4ClassSkillLine(player);
+
         for (uint32 activeSpellId : ActiveSpellIdsForNode(node.nodeId))
         {
-            if (activeSpellId != 0 && IsRegisteredSpell(activeSpellId) && !player->HasSpell(activeSpellId))
-                player->learnSpell(activeSpellId, true);
+            // IMPORTANT: Use addSpell(..., temporary=true) instead of learnSpell(..., true),
+            // because Player::_addSpell already sends SMSG_LEARNED_SPELL once for temporary
+            // non-passive spells (Player.cpp:3300), whereas learnSpell sends a 2nd duplicate packet!
+            if (activeSpellId != 0 && IsRegisteredSpell(activeSpellId) && !player->HasActiveSpell(activeSpellId))
+                player->addSpell(activeSpellId, SPEC_MASK_ALL, true, true, false);
         }
 
         if (node.classId == CLASS_SHAMAN && node.nodeId == 701)
