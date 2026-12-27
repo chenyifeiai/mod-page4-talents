@@ -1,412 +1,1017 @@
--- Soulcore Phase 2 Page 4 Talents Native N-Key Parchment UI — 02_Page4Talent_Client.lua
--- Pure client UI: renders authoritative C++ Page4UiSnapshot, NEVER modifies talent points locally.
+-- ============================================================================
+-- Soulcore Phase 2 Page 4 Talents — Seamless Native WotLK PlayerTalentFrame UI
+-- 02_Page4Talent_Client.lua
+--
+-- Pure client UI via AIO:
+--   - Integrates directly into native Blizzard PlayerTalentFrame as bottom tab
+--     PlayerTalentFrameTab5 (visually positioned between Tab 3 and Tab 4 Glyphs:
+--     e.g. [奥术] [火焰] [冰霜] [时光] [雕文]).
+--   - Removes external floating window & top header red button completely.
+--   - Uses authentic 3.3.5a TalentButtonTemplate, 4-quadrant UI-TalentFrame
+--     background paintings, UI-TalentBranches & UI-TalentArrows 63px grid,
+--     native PlayerTalentFramePointsBar, and Dual-Spec tab synchronization.
+--   - Authoritative C++ Page4UiSnapshot only; NEVER modifies talent points locally.
+-- ============================================================================
 
 local AIO = AIO or require("AIO")
 if AIO.AddAddon() then return end
+
+local PAGE4_TAB_ID = 5
+local NUM_COLS = 4
+local NUM_TIERS = 4
+local MAX_BRANCH_TEX = 24
+local MAX_ARROW_TEX = 16
+local GRID_PITCH = 63
+local BASE_OFFSET_X = 35
+local BASE_OFFSET_Y = 20
+local BTN_SIZE = 32
+
+local CLASS_EN_TO_ID = {
+    WARRIOR     = 1,
+    PALADIN     = 2,
+    HUNTER      = 3,
+    ROGUE       = 4,
+    PRIEST      = 5,
+    DEATHKNIGHT = 6,
+    SHAMAN      = 7,
+    MAGE        = 8,
+    WARLOCK     = 9,
+    DRUID       = 11,
+}
+
+local NativeTab = nil
+local Canvas = nil
+local ArrowLayer = nil
+local EmptyNoticeFrame = nil
+local EmptyNoticeTitle = nil
+local EmptyNoticeSub = nil
+local HintBanner = nil
+local NodeButtons = {}
+local BranchTextures = {}
+local ArrowTextures = {}
+local BranchArray = {}
+
+local LastState = nil
+local PendingOpenTab = false
+local LastReqAt = nil
+local HooksInstalled = false
+
+for r = 1, NUM_TIERS do
+    BranchArray[r] = {}
+    for c = 1, NUM_COLS do
+        BranchArray[r][c] = { id = nil, up = 0, down = 0, left = 0, right = 0, topArrow = 0, leftArrow = 0, rightArrow = 0 }
+    end
+end
 
 local function getCfg()
     return _G.SoulcorePage4Config
 end
 
-local Frame = nil
-local DockBtn = nil
-local HeaderSub = nil
-local BannerTxt = nil
-local FooterTxt = nil
-local NodeButtons = {}
-local Connectors = {}
-local LastState = nil
-local PendingOpen = false
-local LastReqAt = nil
+local function getPlayerClassId()
+    if LastState and LastState.classId and LastState.classId > 0 then
+        return LastState.classId
+    end
+    if type(UnitClass) == "function" then
+        local _, clsFile = UnitClass("player")
+        if clsFile and CLASS_EN_TO_ID[clsFile] then
+            return CLASS_EN_TO_ID[clsFile]
+        end
+    end
+    return 0
+end
 
-local function requestSync(openFlag, force)
+local function getActiveTree()
+    local C = getCfg()
+    if not C or not C.TREES then return nil end
+    return C.TREES[getPlayerClassId()]
+end
+
+local function isPage4TabSelected()
+    return PlayerTalentFrame
+        and (not PlayerTalentFrame.pet)
+        and PanelTemplates_GetSelectedTab(PlayerTalentFrame) == PAGE4_TAB_ID
+end
+
+local function isViewingActiveTalentGroup()
+    if not PlayerTalentFrame then return true end
+    if PlayerTalentFrame.inspect then return false end
+    local activeGrp = (type(GetActiveTalentGroup) == "function") and GetActiveTalentGroup(false, false) or 1
+    return (PlayerTalentFrame.talentGroup or 1) == activeGrp
+end
+
+local function requestSync(selectTabFlag, force)
     local now = (type(GetTime) == "function") and GetTime() or 0
-    if not force and LastReqAt ~= nil and now >= LastReqAt and (now - LastReqAt) < 1.5 then
-        if openFlag then PendingOpen = true end
+    if selectTabFlag then
+        PendingOpenTab = true
+    end
+    if not force and LastReqAt ~= nil and now >= LastReqAt and (now - LastReqAt) < 1.2 then
         return
     end
     LastReqAt = now
-    if openFlag then PendingOpen = true end
-    AIO.Handle("SoulcorePage4", "RequestSync", openFlag and true or false)
+    AIO.Handle("SoulcorePage4", "RequestSync", selectTabFlag and true or false)
 end
 
-local function applyParchment(f)
-    f:SetBackdrop({
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border",
-        tile = false, edgeSize = 32,
-        insets = { left = 11, right = 12, top = 12, bottom = 11 },
-    })
-    local bg = f:CreateTexture(nil, "BACKGROUND")
-    bg:SetTexture("Interface\\QuestFrame\\UI-QuestBG")
-    bg:SetTexCoord(0, 0.58, 0, 0.65)
-    bg:SetPoint("TOPLEFT", 8, -8)
-    bg:SetPoint("BOTTOMRIGHT", -8, 8)
-    bg:SetVertexColor(0.96, 0.92, 0.84, 1)
-
-    local tint = f:CreateTexture(nil, "BORDER")
-    tint:SetTexture(0.08, 0.05, 0.02, 0.12)
-    tint:SetPoint("TOPLEFT", 8, -8)
-    tint:SetPoint("BOTTOMRIGHT", -8, 8)
+-- ============================================================================
+-- Blizzard 3.3.5a Exact Branch & Arrow Grid Engine (Mirrors TalentFrameBase.lua)
+-- ============================================================================
+local function resetBranchArray()
+    for r = 1, NUM_TIERS do
+        for c = 1, NUM_COLS do
+            local cell = BranchArray[r][c]
+            cell.id = nil
+            cell.up = 0
+            cell.down = 0
+            cell.left = 0
+            cell.right = 0
+            cell.topArrow = 0
+            cell.leftArrow = 0
+            cell.rightArrow = 0
+        end
+    end
 end
 
-local function makeLine(parent, x1, y1, x2, y2, r, g, b, a)
-    local tex = parent:CreateTexture(nil, "ARTWORK")
-    tex:SetTexture("Interface\\Buttons\\WHITE8X8")
-    tex:SetVertexColor(r or 0.72, g or 0.56, b or 0.24, a or 0.85)
-    if math.abs(x1 - x2) < 2 then
-        tex:SetWidth(4)
-        tex:SetHeight(math.abs(y2 - y1))
-        tex:SetPoint("TOP", parent, "TOPLEFT", x1, math.max(y1, y2))
+local function enqueueBranchLine(btnTier, btnCol, preTier, preCol, met)
+    local state = met and 1 or -1
+    if btnCol == preCol then
+        for i = preTier, btnTier - 1 do
+            BranchArray[i][btnCol].down = state
+            if (i + 1) <= (btnTier - 1) then
+                BranchArray[i + 1][btnCol].up = state
+            end
+        end
+        BranchArray[btnTier][btnCol].topArrow = state
+        return
+    end
+
+    if btnTier == preTier then
+        local left = math.min(btnCol, preCol)
+        local right = math.max(btnCol, preCol)
+        for i = left, right - 1 do
+            BranchArray[preTier][i].right = state
+            BranchArray[preTier][i + 1].left = state
+        end
+        if btnCol < preCol then
+            BranchArray[btnTier][btnCol].rightArrow = state
+        else
+            BranchArray[btnTier][btnCol].leftArrow = state
+        end
+        return
+    end
+
+    -- Diagonal prerequisite: horizontal from (preTier, preCol) to (preTier, btnCol), then straight down
+    local left = math.min(btnCol, preCol)
+    local right = math.max(btnCol, preCol)
+    local blocked = false
+    for c = left, right do
+        if c ~= preCol and BranchArray[preTier][c].id then
+            blocked = true
+            break
+        end
+    end
+
+    if not blocked then
+        BranchArray[preTier][btnCol].down = state
+        BranchArray[btnTier][btnCol].up = state
+        for i = preTier, btnTier - 1 do
+            BranchArray[i][btnCol].down = state
+            if (i + 1) <= (btnTier - 1) then
+                BranchArray[i + 1][btnCol].up = state
+            end
+        end
+        for c = left, right - 1 do
+            BranchArray[preTier][c].right = state
+            BranchArray[preTier][c + 1].left = state
+        end
+        BranchArray[btnTier][btnCol].topArrow = state
     else
-        tex:SetHeight(4)
-        tex:SetWidth(math.abs(x2 - x1))
-        tex:SetPoint("LEFT", parent, "TOPLEFT", math.min(x1, x2), y1)
+        for i = preTier, btnTier - 1 do
+            BranchArray[i][preCol].down = state
+            BranchArray[i + 1][preCol].up = state
+        end
+        for c = left, right - 1 do
+            BranchArray[btnTier][c].right = state
+            BranchArray[btnTier][c + 1].left = state
+        end
+        if btnCol < preCol then
+            BranchArray[btnTier][btnCol].rightArrow = state
+        else
+            BranchArray[btnTier][btnCol].leftArrow = state
+        end
     end
-    return tex
 end
 
-local function getNodePos(tier, col)
-    local colX = { [1] = 118, [2] = 280, [3] = 442 }
-    local rowY = { [1] = -126, [2] = -226, [3] = -326, [4] = -426 }
-    return colX[col] or 280, rowY[tier] or -126
-end
+local function renderBranchesAndArrows()
+    local bCoords = _G.TALENT_BRANCH_TEXTURECOORDS
+    local aCoords = _G.TALENT_ARROW_TEXTURECOORDS
+    if not bCoords or not aCoords then return end
 
-local function buildFrame()
-    if Frame then return Frame end
-    local f = CreateFrame("Frame", "SoulcorePage4Frame", UIParent)
-    f:SetWidth(560)
-    f:SetHeight(560)
-    f:SetPoint("CENTER", UIParent, "CENTER", 40, 20)
-    f:SetFrameStrata("HIGH")
-    f:SetMovable(true)
-    f:EnableMouse(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    f:Hide()
-    tinsert(UISpecialFrames, "SoulcorePage4Frame")
-    applyParchment(f)
+    local bIdx = 0
+    local aIdx = 0
 
-    local hdr = f:CreateTexture(nil, "OVERLAY")
-    hdr:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Gold-Header")
-    hdr:SetWidth(360)
-    hdr:SetHeight(64)
-    hdr:SetPoint("TOP", f, "TOP", 0, 12)
-
-    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("TOP", hdr, "TOP", 0, -14)
-    title:SetText("第 4 页 · 灵魂进阶天赋树")
-    f.titleText = title
-
-    local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-    closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
-
-    HeaderSub = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    HeaderSub:SetPoint("TOP", f, "TOP", 0, -36)
-    HeaderSub:SetTextColor(0.22, 0.14, 0.06)
-
-    BannerTxt = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    BannerTxt:SetPoint("TOP", f, "TOP", 0, -56)
-    BannerTxt:SetWidth(510)
-
-    local tierLabels = { "T1 (0点)", "T2 (5点)", "T3 (10点)", "T4 (15点)" }
-    for t = 1, 4 do
-        local _, ry = getNodePos(t, 1)
-        local tl = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        tl:SetPoint("LEFT", f, "TOPLEFT", 18, ry)
-        tl:SetTextColor(0.38, 0.25, 0.10)
-        tl:SetText(tierLabels[t])
+    local function placeBranch(coords, xOff, yOff)
+        if not coords then return end
+        bIdx = bIdx + 1
+        local tex = BranchTextures[bIdx]
+        if not tex then return end
+        tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+        tex:ClearAllPoints()
+        tex:SetPoint("TOPLEFT", Canvas, "TOPLEFT", xOff, yOff)
+        tex:Show()
     end
 
-    local x1, y1 = getNodePos(1, 2)
-    local x4, y4 = getNodePos(2, 1)
-    local x5, y5 = getNodePos(2, 3)
-    local x7, y7 = getNodePos(3, 1)
-    local x8, y8 = getNodePos(3, 3)
-    local x9, y9 = getNodePos(4, 1)
-    local x10, y10 = getNodePos(4, 3)
-    local midY12 = (y1 + y4) * 0.5
-    table.insert(Connectors, makeLine(f, x1, y1 - 24, x1, midY12))
-    table.insert(Connectors, makeLine(f, x4, midY12, x5, midY12))
-    table.insert(Connectors, makeLine(f, x4, midY12, x4, y4 + 24))
-    table.insert(Connectors, makeLine(f, x5, midY12, x5, y5 + 24))
-    table.insert(Connectors, makeLine(f, x4, y4 - 24, x7, y7 + 24))
-    table.insert(Connectors, makeLine(f, x5, y5 - 24, x8, y8 + 24))
-    table.insert(Connectors, makeLine(f, x7, y7 - 24, x9, y9 + 24))
-    table.insert(Connectors, makeLine(f, x8, y8 - 24, x10, y10 + 24))
-    table.insert(Connectors, makeLine(f, x9 + 28, y9, x10 - 28, y10, 0.75, 0.20, 0.20, 0.75))
-    local exclLbl = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    exclLbl:SetPoint("CENTER", f, "TOPLEFT", (x9 + x10) * 0.5, y9 + 12)
-    exclLbl:SetText("|cffAA2222二选一互斥|r")
+    local function placeArrow(coords, xOff, yOff)
+        if not coords then return end
+        aIdx = aIdx + 1
+        local tex = ArrowTextures[aIdx]
+        if not tex then return end
+        tex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+        tex:ClearAllPoints()
+        tex:SetPoint("TOPLEFT", ArrowLayer, "TOPLEFT", xOff, yOff)
+        tex:Show()
+    end
+
+    local ignoreUp = nil
+    for r = 1, NUM_TIERS do
+        for c = 1, NUM_COLS do
+            local node = BranchArray[r][c]
+            local xOff = ((c - 1) * GRID_PITCH) + BASE_OFFSET_X + 2
+            local yOff = -((r - 1) * GRID_PITCH) - BASE_OFFSET_Y - 2
+
+            if node.id then
+                if node.up ~= 0 then
+                    if not ignoreUp then
+                        placeBranch(bCoords.up[node.up], xOff, yOff + BTN_SIZE)
+                    else
+                        ignoreUp = nil
+                    end
+                end
+                if node.down ~= 0 then
+                    placeBranch(bCoords.down[node.down], xOff, yOff - BTN_SIZE + 1)
+                end
+                if node.left ~= 0 then
+                    placeBranch(bCoords.left[node.left], xOff - BTN_SIZE, yOff)
+                end
+                if node.right ~= 0 then
+                    local nextCell = (c < NUM_COLS) and BranchArray[r][c + 1] or nil
+                    if nextCell and nextCell.left ~= 0 and nextCell.down < 0 then
+                        placeBranch(bCoords.right[nextCell.down], xOff + BTN_SIZE, yOff)
+                    else
+                        placeBranch(bCoords.right[node.right], xOff + BTN_SIZE + 1, yOff)
+                    end
+                end
+                if node.rightArrow ~= 0 then
+                    placeArrow(aCoords.right[node.rightArrow], xOff + BTN_SIZE * 0.5 + 5, yOff)
+                end
+                if node.leftArrow ~= 0 then
+                    placeArrow(aCoords.left[node.leftArrow], xOff - BTN_SIZE * 0.5 - 5, yOff)
+                end
+                if node.topArrow ~= 0 then
+                    placeArrow(aCoords.top[node.topArrow], xOff, yOff + BTN_SIZE * 0.5 + 5)
+                end
+            else
+                if node.up ~= 0 and node.left ~= 0 and node.right ~= 0 then
+                    placeBranch(bCoords.tup[node.up], xOff, yOff)
+                elseif node.down ~= 0 and node.left ~= 0 and node.right ~= 0 then
+                    placeBranch(bCoords.tdown[node.down], xOff, yOff)
+                elseif node.left ~= 0 and node.down ~= 0 then
+                    placeBranch(bCoords.topright[node.left], xOff, yOff)
+                    placeBranch(bCoords.down[node.down], xOff, yOff - 32)
+                elseif node.left ~= 0 and node.up ~= 0 then
+                    placeBranch(bCoords.bottomright[node.left], xOff, yOff)
+                elseif node.left ~= 0 and node.right ~= 0 then
+                    placeBranch(bCoords.right[node.right], xOff + BTN_SIZE, yOff)
+                    placeBranch(bCoords.left[node.left], xOff + 1, yOff)
+                elseif node.right ~= 0 and node.down ~= 0 then
+                    placeBranch(bCoords.topleft[node.right], xOff, yOff)
+                    placeBranch(bCoords.down[node.down], xOff, yOff - 32)
+                elseif node.right ~= 0 and node.up ~= 0 then
+                    placeBranch(bCoords.bottomleft[node.right], xOff, yOff)
+                elseif node.up ~= 0 and node.down ~= 0 then
+                    placeBranch(bCoords.up[node.up], xOff, yOff)
+                    placeBranch(bCoords.down[node.down], xOff, yOff - 32)
+                    ignoreUp = true
+                end
+            end
+        end
+    end
+
+    for i = bIdx + 1, MAX_BRANCH_TEX do
+        if BranchTextures[i] then BranchTextures[i]:Hide() end
+    end
+    for i = aIdx + 1, MAX_ARROW_TEX do
+        if ArrowTextures[i] then ArrowTextures[i]:Hide() end
+    end
+end
+
+-- ============================================================================
+-- Native Canvas Construction Inside PlayerTalentFrameScrollFrame
+-- ============================================================================
+local function showNodeTooltip(btn)
+    local nd = btn.nodeDef
+    if not nd then return end
+    local C = getCfg()
+    local tree = getActiveTree()
+    local treeTitle = (tree and tree.title) or "进阶"
+    local rk = btn.curRank or 0
+    local s = LastState
+
+    GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+    GameTooltip:ClearLines()
+
+    -- Native WotLK Talent Tooltip Header: White Name + White "等级 X/Y"
+    GameTooltip:AddLine(nd.name, 1.0, 1.0, 1.0)
+    local rankFmt = _G.TOOLTIP_TALENT_RANK or "等级 %d/%d"
+    GameTooltip:AddLine(string.format(rankFmt, rk, nd.maxRank), 1.0, 1.0, 1.0)
+
+    -- Unmet requirements in classic Blizzard red (1.0, 0.1, 0.1), just like GameTooltip:SetTalent
+    local isActiveGrp = isViewingActiveTalentGroup()
+    local page4Used = (s and isActiveGrp and s.page4Used) or 0
+    local reqPts = (C and C.TIER_REQ and C.TIER_REQ[nd.tier]) or 0
+
+    if not isActiveGrp then
+        GameTooltip:AddLine("当前正在查看未激活的副天赋（点击上方【激活这些天赋】后可查看与加点）", 1.0, 0.5, 0.25, true)
+    else
+        if s and (not s.isUnlocked or s.isPreviewOnly) then
+            local reqLv = (getPlayerClassId() == 6) and ((C and C.DK_UNLOCK_LEVEL) or 55) or ((C and C.UNLOCK_LEVEL) or 30)
+            GameTooltip:AddLine(string.format("需要等级 %d", reqLv), 1.0, 0.1, 0.1)
+        end
+        if page4Used < reqPts then
+            GameTooltip:AddLine(string.format("需要 %d 点%s天赋", reqPts, treeTitle), 1.0, 0.1, 0.1)
+        end
+        if nd.prereq and nd.prereq > 0 and not btn.prereqMet then
+            GameTooltip:AddLine(string.format("需要 1 点%s", btn.prereqName or "前置天赋"), 1.0, 0.1, 0.1)
+        end
+        if nd.excl and nd.excl > 0 then
+            if btn.exclLocked then
+                GameTooltip:AddLine(string.format("已选择互斥终极天赋：%s", btn.exclName or "另一终极天赋"), 1.0, 0.1, 0.1)
+            else
+                GameTooltip:AddLine(string.format("终极天赋（与【%s】二选一）", btn.exclName or "另一终极天赋"), 1.0, 0.82, 0.0)
+            end
+        end
+        if rk < nd.maxRank and C and page4Used >= (C.MAX_POINTS or 20) then
+            GameTooltip:AddLine(string.format("本系最多投入 %d 点天赋", C.MAX_POINTS or 20), 1.0, 0.1, 0.1)
+        end
+        if s and s.isOverCapLocked then
+            GameTooltip:AddLine("总天赋点超额锁定（找职业训练师洗天赋即可恢复）", 1.0, 0.1, 0.1, true)
+        end
+    end
+
+    -- Classic golden talent spell description
+    GameTooltip:AddLine(nd.desc, 1.0, 0.82, 0.0, true)
+
+    if isActiveGrp and btn.canLearn then
+        GameTooltip:AddLine(_G.TOOLTIP_TALENT_LEARN or "点击学习", 0.1, 1.0, 0.1)
+    end
+
+    GameTooltip:Show()
+end
+
+local function buildNativeCanvas()
+    if Canvas or not PlayerTalentFrameScrollFrame then return Canvas end
+
+    local c = CreateFrame("Frame", "SoulcorePage4NativeCanvas", PlayerTalentFrameScrollFrame)
+    c:SetWidth(296)
+    c:SetHeight(332)
+    c:SetPoint("TOPLEFT", PlayerTalentFrameScrollFrame, "TOPLEFT", 0, 0)
+    c:Hide()
+
+    for i = 1, MAX_BRANCH_TEX do
+        local bt = c:CreateTexture("SoulcorePage4Branch" .. i, "BACKGROUND")
+        bt:SetWidth(32)
+        bt:SetHeight(32)
+        bt:SetTexture("Interface\\TalentFrame\\UI-TalentBranches")
+        bt:Hide()
+        BranchTextures[i] = bt
+    end
+
+    ArrowLayer = CreateFrame("Frame", "SoulcorePage4ArrowFrame", c)
+    ArrowLayer:SetAllPoints(c)
+
+    for i = 1, MAX_ARROW_TEX do
+        local at = ArrowLayer:CreateTexture("SoulcorePage4Arrow" .. i, "OVERLAY")
+        at:SetWidth(32)
+        at:SetHeight(32)
+        at:SetTexture("Interface\\TalentFrame\\UI-TalentArrows")
+        at:Hide()
+        ArrowTextures[i] = at
+    end
 
     for idx = 1, 10 do
-        local b = CreateFrame("Button", "SoulcorePage4NodeBtn" .. idx, f)
-        b:SetWidth(48)
-        b:SetHeight(48)
+        local bName = "SoulcorePage4TalentBtn" .. idx
+        local b = CreateFrame("Button", bName, c, "TalentButtonTemplate")
+        b:SetID(idx)
+        b:UnregisterAllEvents()
+        b:SetScript("OnEvent", nil)
         b:RegisterForClicks("LeftButtonUp")
 
-        b.bg = b:CreateTexture(nil, "BACKGROUND")
-        b.bg:SetAllPoints(b)
-        b.bg:SetTexture("Interface\\Buttons\\UI-Quickslot2")
-        b.bg:SetTexCoord(0.15, 0.85, 0.15, 0.85)
-
-        b.icon = b:CreateTexture(nil, "ARTWORK")
-        b.icon:SetWidth(40)
-        b.icon:SetHeight(40)
-        b.icon:SetPoint("CENTER", b, "CENTER", 0, 0)
-
-        b.border = b:CreateTexture(nil, "OVERLAY")
-        b.border:SetWidth(54)
-        b.border:SetHeight(54)
-        b.border:SetPoint("CENTER", b, "CENTER", 0, 0)
-        b.border:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
-        b.border:SetBlendMode("ADD")
-
-        b.rankBg = b:CreateTexture(nil, "OVERLAY")
-        b.rankBg:SetTexture(0.05, 0.03, 0.02, 0.88)
-        b.rankBg:SetWidth(34)
-        b.rankBg:SetHeight(14)
-        b.rankBg:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 4, -4)
-
-        b.rankTxt = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        b.rankTxt:SetPoint("CENTER", b.rankBg, "CENTER", 0, 0)
-
-        b.nameTxt = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        b.nameTxt:SetPoint("TOP", b, "BOTTOM", 0, -6)
-        b.nameTxt:SetWidth(116)
-        b.nameTxt:SetTextColor(0.18, 0.11, 0.04)
-
         b:SetScript("OnEnter", function(self)
-            if not self.nodeDef then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:ClearLines()
-            local nd = self.nodeDef
-            local rk = self.curRank or 0
-            GameTooltip:AddLine(string.format("%s (%d/%d)", nd.name, rk, nd.maxRank), 1, 0.84, 0.25)
-            local reqPts = (getCfg() and getCfg().TIER_REQ[nd.tier]) or 0
-            GameTooltip:AddLine(string.format("第 %d 层 · 需本页已投 %d 点", nd.tier, reqPts), 0.72, 0.85, 1.0)
-            if nd.prereq and nd.prereq > 0 then
-                GameTooltip:AddLine("前置连线：上一层关联节点至少 1 点即可解锁", 0.70, 0.95, 0.70)
-            end
-            if nd.excl and nd.excl > 0 then
-                GameTooltip:AddLine("终极基石：与同层另一终极节点二选一互斥", 1.0, 0.45, 0.45)
-            end
-            GameTooltip:AddLine(" ", 1, 1, 1)
-            GameTooltip:AddLine(nd.desc, 1, 0.96, 0.86, true)
-            GameTooltip:AddLine(" ", 1, 1, 1)
-            if LastState and LastState.isPreviewOnly then
-                GameTooltip:AddLine("当前为 20 级预览状态，满 30 级开放加点", 1.0, 0.75, 0.20)
-            elseif LastState and LastState.isOverCapLocked then
-                GameTooltip:AddLine("总天赋点超额锁定：保留已学效果，洗天赋可恢复", 1.0, 0.35, 0.35)
-            elseif self.canLearn then
-                GameTooltip:AddLine("左键点击：消耗 1 点原版天赋点立即学习（即时提交）", 0.25, 1.0, 0.35)
-            elseif rk >= nd.maxRank then
-                GameTooltip:AddLine("已点满", 0.95, 0.85, 0.25)
-            else
-                GameTooltip:AddLine("暂未满足学习条件", 0.65, 0.65, 0.65)
-            end
-            GameTooltip:Show()
+            showNodeTooltip(self)
         end)
-        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        b:SetScript("OnLeave", function()
+            GameTooltip:Hide()
+        end)
         b:SetScript("OnClick", function(self)
             if not self.nodeDef or not LastState then return end
+            if not isViewingActiveTalentGroup() then
+                UIErrorsFrame:AddMessage("请先激活该套天赋后再投入点数", 1.0, 0.1, 0.1, 1.0)
+                return
+            end
             AIO.Handle("SoulcorePage4", "LearnNode", LastState.activeSpec or 0, self.nodeDef.id)
         end)
 
         NodeButtons[idx] = b
     end
 
-    FooterTxt = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    FooterTxt:SetPoint("BOTTOM", f, "BOTTOM", 0, 18)
-    FooterTxt:SetWidth(520)
-    FooterTxt:SetTextColor(0.28, 0.18, 0.08)
+    -- Subtle bottom-edge status caption only when locked/preview (zero clutter once unlocked)
+    HintBanner = c:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    HintBanner:SetPoint("BOTTOM", c, "BOTTOM", 8, 12)
+    HintBanner:SetWidth(276)
+    HintBanner:SetShadowOffset(1, -1)
+    HintBanner:SetShadowColor(0, 0, 0, 1)
+    HintBanner:Hide()
 
-    Frame = f
-    return f
+    -- Placeholder plaque for the remaining 7 classes awaiting Batch 2
+    EmptyNoticeFrame = CreateFrame("Frame", nil, c)
+    EmptyNoticeFrame:SetWidth(262)
+    EmptyNoticeFrame:SetHeight(118)
+    EmptyNoticeFrame:SetPoint("CENTER", c, "CENTER", 8, 10)
+    EmptyNoticeFrame:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 16,
+        insets = { left = 4, right = 4, top = 4, bottom = 4 },
+    })
+    EmptyNoticeFrame:SetBackdropColor(0.05, 0.05, 0.07, 0.86)
+    EmptyNoticeFrame:SetBackdropBorderColor(0.85, 0.70, 0.28, 0.95)
+    EmptyNoticeFrame:Hide()
+
+    EmptyNoticeTitle = EmptyNoticeFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    EmptyNoticeTitle:SetPoint("TOP", EmptyNoticeFrame, "TOP", 0, -18)
+    EmptyNoticeTitle:SetText("第 4 系进阶天赋即将开放")
+
+    EmptyNoticeSub = EmptyNoticeFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    EmptyNoticeSub:SetPoint("TOP", EmptyNoticeTitle, "BOTTOM", 0, -10)
+    EmptyNoticeSub:SetWidth(236)
+    EmptyNoticeSub:SetText("本职业专属第 4 系破界天赋树正在紧锣密鼓实装中。\n\n|cffFFD200当前已开放体验：|r\n法师（时光） · 死亡骑士（死灵） · 萨满（大地）")
+
+    Canvas = c
+    return c
 end
 
-local function refreshUI(st)
-    if st then LastState = st end
-    local s = LastState
-    local C = getCfg()
-    if not s or not C or not C.TREES then return end
-    local tree = C.TREES[s.classId]
-    local f = buildFrame()
+-- ============================================================================
+-- Native Background, Points Bar & Tree Rendering
+-- ============================================================================
+local function applyNativeBackground(tree, desaturate)
+    if not PlayerTalentFrame then return end
+    local bgName = tree and tree.bgTexture
+    if not bgName and type(GetTalentTabInfo) == "function" then
+        local _, _, _, tabBg = GetTalentTabInfo(1, false, false, PlayerTalentFrame.talentGroup or 1)
+        bgName = tabBg
+    end
+    bgName = bgName or "MageFire"
+    local base = "Interface\\TalentFrame\\" .. bgName .. "-"
 
-    if not tree then
-        f.titleText:SetText("第 4 页 · 灵魂进阶天赋树")
-        HeaderSub:SetText("该职业第 4 页专属天赋树将于下一批开放，敬请期待！")
-        BannerTxt:SetText("")
-        FooterTxt:SetText("首批黄金样板已开放：死亡骑士（死灵法师）/ 法师（时光编织者）/ 萨满祭司（大地守护者）")
-        for i = 1, 10 do NodeButtons[i]:Hide() end
+    local pieces = {
+        { tex = _G.PlayerTalentFrameBackgroundTopLeft,     suffix = "TopLeft" },
+        { tex = _G.PlayerTalentFrameBackgroundTopRight,    suffix = "TopRight" },
+        { tex = _G.PlayerTalentFrameBackgroundBottomLeft,  suffix = "BottomLeft" },
+        { tex = _G.PlayerTalentFrameBackgroundBottomRight, suffix = "BottomRight" },
+    }
+    for _, p in ipairs(pieces) do
+        if p.tex then
+            p.tex:SetTexture(base .. p.suffix)
+            SetDesaturation(p.tex, desaturate and true or nil)
+        end
+    end
+end
+
+local function updateNativePointsBar(tree)
+    if not PlayerTalentFrame then return end
+    local isActiveGrp = isViewingActiveTalentGroup()
+    local s = LastState
+    local treeTitle = (tree and tree.title) or "进阶"
+    local spent = (s and isActiveGrp and s.page4Used) or 0
+
+    local freePts = 0
+    if s and isActiveGrp and s.freePoints ~= nil then
+        freePts = s.freePoints
+    elseif type(GetUnspentTalentPoints) == "function" then
+        freePts = GetUnspentTalentPoints(false, false, PlayerTalentFrame.talentGroup or 1) or 0
+    end
+
+    if PlayerTalentFrameSpentPointsText then
+        PlayerTalentFrameSpentPointsText:SetFormattedText(
+            _G.MASTERY_POINTS_SPENT or "%s天赋：%s",
+            treeTitle,
+            (_G.HIGHLIGHT_FONT_COLOR_CODE or "|cffffffff") .. tostring(spent) .. (_G.FONT_COLOR_CODE_CLOSE or "|r")
+        )
+    end
+    if PlayerTalentFrameTalentPointsText then
+        PlayerTalentFrameTalentPointsText:SetFormattedText(
+            _G.UNSPENT_TALENT_POINTS or "剩余天赋点数：%s",
+            (_G.HIGHLIGHT_FONT_COLOR_CODE or "|cffffffff") .. tostring(freePts) .. (_G.FONT_COLOR_CODE_CLOSE or "|r")
+        )
+    end
+end
+
+local function renderPage4NativeView()
+    if not PlayerTalentFrame or not isPage4TabSelected() then return end
+    local c = buildNativeCanvas()
+    if not c then return end
+
+    -- Hide native old-3-tab scroll child & glyph frame & preview bar cleanly
+    PlayerTalentFrame_HideGlyphFrame()
+    if PlayerTalentFrameScrollButtonOverlay then
+        UIFrameFlashStop(PlayerTalentFrameScrollButtonOverlay)
+        PlayerTalentFrameScrollButtonOverlay:Hide()
+    end
+    if PlayerTalentFrameScrollChildFrame then
+        PlayerTalentFrameScrollChildFrame:Hide()
+    end
+    if PlayerTalentFramePreviewBar then
+        PlayerTalentFramePreviewBar:Hide()
+    end
+    if PlayerTalentFramePointsBar then
+        PlayerTalentFramePointsBar:SetPoint("BOTTOM", PlayerTalentFrame, "BOTTOM", 0, 81)
+    end
+    if PlayerTalentFrameScrollFrame then
+        PlayerTalentFrameScrollFrame:SetVerticalScroll(0)
+        if PlayerTalentFrameScrollFrameScrollBar then
+            PlayerTalentFrameScrollFrameScrollBar:SetMinMaxValues(0, 0)
+            PlayerTalentFrameScrollFrameScrollBar:SetValue(0)
+        end
+        if PlayerTalentFrameScrollFrameScrollBarScrollUpButton then
+            PlayerTalentFrameScrollFrameScrollBarScrollUpButton:Disable()
+        end
+        if PlayerTalentFrameScrollFrameScrollBarScrollDownButton then
+            PlayerTalentFrameScrollFrameScrollBarScrollDownButton:Disable()
+        end
+        if PlayerTalentFrameScrollFrameScrollBarThumbTexture then
+            PlayerTalentFrameScrollFrameScrollBarThumbTexture:Hide()
+        end
+    end
+
+    local isActiveGrp = isViewingActiveTalentGroup()
+    local tree = getActiveTree()
+    local C = getCfg()
+
+    applyNativeBackground(tree, not isActiveGrp)
+    updateNativePointsBar(tree)
+    resetBranchArray()
+
+    c:Show()
+
+    if not tree or not C then
+        for i = 1, 10 do
+            if NodeButtons[i] then NodeButtons[i]:Hide() end
+        end
+        for i = 1, MAX_BRANCH_TEX do
+            if BranchTextures[i] then BranchTextures[i]:Hide() end
+        end
+        for i = 1, MAX_ARROW_TEX do
+            if ArrowTextures[i] then ArrowTextures[i]:Hide() end
+        end
+        HintBanner:Hide()
+        EmptyNoticeFrame:Show()
         return
     end
 
-    f.titleText:SetText("第 4 页 · " .. tree.title)
-    local specLabel = ((s.activeSpec or 0) == 0) and "主天赋" or "副天赋"
-    HeaderSub:SetText(string.format(
-        "当前套：%s  |  总预算：%d 点  |  老三页：%d  +  第 4 页：%d / %d  |  剩余：%d 点",
-        specLabel, s.cap or 0, s.oldUsed or 0, s.page4Used or 0, C.MAX_POINTS, s.freePoints or 0
-    ))
+    EmptyNoticeFrame:Hide()
 
-    if s.isOverCapLocked then
-        BannerTxt:SetText("|cffCC2222[超额锁定]|r 已花点数高于当前总预算，保留已学效果并锁定加点；可找训练师洗天赋一键全返。")
-    elseif s.isPreviewOnly then
-        BannerTxt:SetText("|cffB86B00[20 级预览]|r " .. tree.subtitle .. "（满 30 级正式开点）")
-    elseif not s.isUnlocked then
-        BannerTxt:SetText("|cff666666[尚未解锁]|r 20 级可预览，30 级开点（死亡骑士 55 级出生即开）。")
-    elseif (s.page4Used or 0) == 0 then
-        BannerTxt:SetText("|cff225522[可投入]|r " .. tree.subtitle .. " · 第 4 页点击即即时提交（老三页预览提交仅作用于老三页）")
-    else
-        BannerTxt:SetText("|cff1D5C1D[已激活]|r " .. tree.subtitle .. " · 与一期 30 系专精双层自由联动")
-    end
-
+    local s = LastState
     local stateById = {}
-    if type(s.nodes) == "table" then
+    local defById = {}
+    for _, nd in ipairs(tree.nodes) do
+        defById[nd.id] = nd
+    end
+    if s and isActiveGrp and type(s.nodes) == "table" then
         for _, nv in ipairs(s.nodes) do
             stateById[nv.nodeId] = nv
         end
     end
 
+    local page4Used = (s and isActiveGrp and s.page4Used) or 0
+    local freePoints = (s and isActiveGrp and s.freePoints) or 0
+    local levelUnlocked = s and s.isUnlocked and (not s.isPreviewOnly) and (not s.isOverCapLocked)
+    local capReached = C and (page4Used >= (C.MAX_POINTS or 20))
+
+    -- First pass: populate node coords in BranchArray so blocker detection matches Blizzard TalentFrameBase
+    for idx, nd in ipairs(tree.nodes) do
+        if nd.tier >= 1 and nd.tier <= NUM_TIERS and nd.col >= 1 and nd.col <= NUM_COLS then
+            BranchArray[nd.tier][nd.col].id = idx
+        end
+    end
+
+    -- Second pass: style TalentButtonTemplate buttons & enqueue prerequisite branch/arrow segments
     for idx, nd in ipairs(tree.nodes) do
         local b = NodeButtons[idx]
         if b then
-            local x, y = getNodePos(nd.tier, nd.col)
+            local bName = b:GetName()
+            local slotTex = _G[bName .. "Slot"]
+            local rankBorder = _G[bName .. "RankBorder"]
+            local rankText = _G[bName .. "Rank"]
+
+            local x = ((nd.col - 1) * GRID_PITCH) + BASE_OFFSET_X
+            local y = -((nd.tier - 1) * GRID_PITCH) - BASE_OFFSET_Y
             b:ClearAllPoints()
-            b:SetPoint("CENTER", f, "TOPLEFT", x, y)
-            b.nodeDef = nd
+            b:SetPoint("TOPLEFT", c, "TOPLEFT", x, y)
+
             local nv = stateById[nd.id]
             local rk = (nv and nv.currentRank) or 0
-            local unlocked = (nv and nv.unlocked) and true or false
-            b.curRank = rk
-            b.canLearn = unlocked and s.isUnlocked and (not s.isPreviewOnly) and (not s.isOverCapLocked)
-                and (rk < nd.maxRank) and ((s.freePoints or 0) > 0) and ((s.page4Used or 0) < C.MAX_POINTS)
+            local reqPts = (C.TIER_REQ and C.TIER_REQ[nd.tier]) or 0
+            local tierMet = (page4Used >= reqPts)
 
-            b.icon:SetTexture("Interface\\Icons\\" .. nd.icon)
-            b.rankTxt:SetText(string.format("%d/%d", rk, nd.maxRank))
-            b.nameTxt:SetText(nd.name)
-
-            if rk >= nd.maxRank then
-                b.icon:SetDesaturated(false)
-                b.icon:SetVertexColor(1, 1, 1)
-                b.border:SetVertexColor(1.0, 0.82, 0.15, 0.95)
-                b.rankTxt:SetTextColor(1.0, 0.85, 0.20)
-            elseif rk > 0 then
-                b.icon:SetDesaturated(false)
-                b.icon:SetVertexColor(1, 1, 1)
-                b.border:SetVertexColor(0.25, 0.95, 0.35, 0.90)
-                b.rankTxt:SetTextColor(0.35, 1.0, 0.40)
-            elseif b.canLearn then
-                b.icon:SetDesaturated(false)
-                b.icon:SetVertexColor(0.95, 0.95, 0.95)
-                b.border:SetVertexColor(0.40, 0.85, 1.0, 0.70)
-                b.rankTxt:SetTextColor(0.85, 0.95, 1.0)
-            else
-                b.icon:SetDesaturated(true)
-                b.icon:SetVertexColor(0.55, 0.55, 0.55)
-                b.border:SetVertexColor(0.35, 0.35, 0.35, 0.35)
-                b.rankTxt:SetTextColor(0.65, 0.65, 0.65)
+            local prereqMet = true
+            local prereqName = nil
+            local preDef = (nd.prereq and nd.prereq > 0) and defById[nd.prereq] or nil
+            if preDef then
+                prereqName = preDef.name
+                local preState = stateById[preDef.id]
+                prereqMet = (preState and (preState.currentRank or 0) >= 1) and true or false
             end
+
+            local exclLocked = false
+            local exclName = nil
+            local exclDef = (nd.excl and nd.excl > 0) and defById[nd.excl] or nil
+            if exclDef then
+                exclName = exclDef.name
+                local exclState = stateById[exclDef.id]
+                exclLocked = (exclState and (exclState.currentRank or 0) >= 1) and true or false
+            end
+
+            local serverUnlocked = (nv and nv.unlocked) and true or false
+            local canLearn = isActiveGrp and serverUnlocked and levelUnlocked
+                and (rk < nd.maxRank) and (freePoints > 0) and (not capReached)
+
+            b.nodeDef = nd
+            b.curRank = rk
+            b.canLearn = canLearn
+            b.prereqMet = prereqMet
+            b.prereqName = prereqName
+            b.exclLocked = exclLocked
+            b.exclName = exclName
+
+            SetItemButtonTexture(b, "Interface\\Icons\\" .. nd.icon)
+            if rankText then rankText:SetText(rk) end
+
+            -- Draw prerequisite line in gold when prereq + tier are met on active spec (or node already learned)
+            if preDef then
+                local lineLit = isActiveGrp and ((rk > 0) or (tierMet and prereqMet and not exclLocked and (freePoints > 0 or rk > 0) and levelUnlocked))
+                enqueueBranchLine(nd.tier, nd.col, preDef.tier, preDef.col, lineLit)
+            end
+
+            -- Exact WotLK TalentButtonTemplate visual state machine (TalentFrameBase.lua:199-224)
+            if isActiveGrp and rk >= nd.maxRank then
+                SetItemButtonDesaturated(b, nil)
+                if slotTex then slotTex:SetVertexColor(1.0, 0.82, 0.0) end
+                if rankBorder then rankBorder:SetVertexColor(1.0, 1.0, 1.0); rankBorder:Show() end
+                if rankText then
+                    rankText:SetTextColor(NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b)
+                    rankText:Show()
+                end
+            elseif isActiveGrp and (rk > 0 or canLearn) then
+                SetItemButtonDesaturated(b, nil)
+                if slotTex then slotTex:SetVertexColor(0.1, 1.0, 0.1) end
+                if rankBorder then rankBorder:SetVertexColor(1.0, 1.0, 1.0); rankBorder:Show() end
+                if rankText then
+                    rankText:SetTextColor(GREEN_FONT_COLOR.r, GREEN_FONT_COLOR.g, GREEN_FONT_COLOR.b)
+                    rankText:Show()
+                end
+            else
+                SetItemButtonDesaturated(b, 1, 0.65, 0.65, 0.65)
+                if slotTex then slotTex:SetVertexColor(0.5, 0.5, 0.5) end
+                if rk == 0 then
+                    if rankBorder then rankBorder:Hide() end
+                    if rankText then rankText:Hide() end
+                else
+                    if rankBorder then rankBorder:SetVertexColor(0.5, 0.5, 0.5); rankBorder:Show() end
+                    if rankText then
+                        rankText:SetTextColor(GRAY_FONT_COLOR.r, GRAY_FONT_COLOR.g, GRAY_FONT_COLOR.b)
+                        rankText:Show()
+                    end
+                end
+            end
+
             b:Show()
+            if GameTooltip:IsOwned(b) then
+                showNodeTooltip(b)
+            end
         end
     end
 
-    FooterTxt:SetText("与原版老三页共用总天赋点 · 双天赋各自独立保存 · 洗天赋时「老三页 + 第 4 页」一键全额返还")
+    renderBranchesAndArrows()
+
+    -- Show subtle single-line hint ONLY if locked/preview/inactive; zero text clutter during normal play
+    if not isActiveGrp then
+        HintBanner:SetText("|cffFFD200当前为未激活副天赋 · 激活后即可查看与投入本系天赋|r")
+        HintBanner:Show()
+    elseif s and s.isOverCapLocked then
+        HintBanner:SetText("|cffFF5555已投点数超出预算，找职业训练师洗天赋即可恢复|r")
+        HintBanner:Show()
+    elseif s and (not s.isUnlocked or s.isPreviewOnly) then
+        local reqLv = (getPlayerClassId() == 6) and ((C.DK_UNLOCK_LEVEL) or 55) or ((C.UNLOCK_LEVEL) or 30)
+        HintBanner:SetText(string.format("|cffFFD200满 %d 级开放加点（上限 %d 点，与前三系共用总点数）|r", reqLv, C.MAX_POINTS or 20))
+        HintBanner:Show()
+    else
+        HintBanner:Hide()
+    end
 end
 
-local function tryDock()
-    if DockBtn or not PlayerTalentFrame then return end
-    local btn = CreateFrame("Button", "SoulcorePage4DockBtn", PlayerTalentFrame, "UIPanelButtonTemplate")
-    btn:SetWidth(96)
-    btn:SetHeight(22)
-    if _G.SoulcoreSpecDockBtn then
-        btn:SetPoint("RIGHT", _G.SoulcoreSpecDockBtn, "LEFT", -6, 0)
-    else
-        btn:SetPoint("TOPRIGHT", PlayerTalentFrame, "TOPRIGHT", -154, -40)
+local function restoreNativeOldTabView()
+    if Canvas and Canvas:IsShown() then
+        Canvas:Hide()
     end
-    btn:SetText("第4页·进阶")
-    btn:SetScript("OnClick", function()
-        local f = buildFrame()
-        if f:IsShown() then
-            f:Hide()
-        else
-            requestSync(true, true)
-        end
-    end)
-    DockBtn = btn
+    if PlayerTalentFrameScrollChildFrame and not PlayerTalentFrameScrollChildFrame:IsShown() then
+        PlayerTalentFrameScrollChildFrame:Show()
+    end
+end
 
-    PlayerTalentFrame:HookScript("OnShow", function()
+-- ============================================================================
+-- Native Bottom Tab (PlayerTalentFrameTab5) & Blizzard_TalentUI Integration
+-- ============================================================================
+local function syncBottomTabStrip()
+    if not PlayerTalentFrame or not NativeTab then return end
+    local tab3 = _G.PlayerTalentFrameTab3
+    local tab4 = _G.PlayerTalentFrameTab4 -- GLYPH_TALENT_TAB = 4
+
+    -- Hide Page 4 tab when viewing Hunter Pet talents
+    if PlayerTalentFrame.pet then
+        NativeTab:Hide()
+        if tab4 and tab3 then
+            tab4:ClearAllPoints()
+            tab4:SetPoint("LEFT", tab3, "RIGHT", -15, 0)
+        end
+        if PanelTemplates_GetSelectedTab(PlayerTalentFrame) == PAGE4_TAB_ID then
+            PanelTemplates_SetTab(PlayerTalentFrame, 1)
+        end
+        return
+    end
+
+    local tree = getActiveTree()
+    local shortTitle = (tree and tree.shortTab) or "进阶"
+    NativeTab:SetText(shortTitle)
+    PanelTemplates_TabResize(NativeTab, 0)
+    NativeTab.textWidth = NativeTab:GetTextWidth()
+    NativeTab:Show()
+
+    -- Position visually right between Tab 3 (Spec 3) and Tab 4 (Glyphs):
+    -- [Spec 1] [Spec 2] [Spec 3] [Page 4] [Glyphs]
+    if tab3 and tab3:IsShown() then
+        NativeTab:ClearAllPoints()
+        NativeTab:SetPoint("LEFT", tab3, "RIGHT", -15, 0)
+    end
+    if tab4 and tab4:IsShown() then
+        tab4:ClearAllPoints()
+        tab4:SetPoint("LEFT", NativeTab, "RIGHT", -15, 0)
+    end
+
+    -- Ensure all 5 bottom tabs fit cleanly inside PlayerTalentFrame width (384px) in both zhCN & enUS
+    local ordered = {
+        _G.PlayerTalentFrameTab1,
+        _G.PlayerTalentFrameTab2,
+        _G.PlayerTalentFrameTab3,
+        NativeTab,
+        _G.PlayerTalentFrameTab4,
+    }
+    local widths = {}
+    local visibleTabs = {}
+    local totalSpan = 15
+    for _, t in ipairs(ordered) do
+        if t and t:IsShown() then
+            PanelTemplates_TabResize(t, 0)
+            local w = PanelTemplates_GetTabWidth(t)
+            table.insert(visibleTabs, t)
+            table.insert(widths, w)
+            if #visibleTabs == 1 then
+                totalSpan = totalSpan + w
+            else
+                totalSpan = totalSpan + (w - 15)
+            end
+        end
+    end
+
+    local maxSpan = (PlayerTalentFrame:GetWidth() or 384) - 18
+    local guard = 0
+    while totalSpan > maxSpan and guard < 24 do
+        guard = guard + 1
+        local largestIdx = 1
+        for i = 2, #widths do
+            if widths[i] > widths[largestIdx] then
+                largestIdx = i
+            end
+        end
+        if widths[largestIdx] <= 46 then break end
+        widths[largestIdx] = widths[largestIdx] - 6
+        PanelTemplates_TabResize(visibleTabs[largestIdx], 0, widths[largestIdx])
+        totalSpan = totalSpan - 6
+    end
+
+    PanelTemplates_SetNumTabs(PlayerTalentFrame, PAGE4_TAB_ID)
+    PanelTemplates_UpdateTabs(PlayerTalentFrame)
+end
+
+local function installTalentUIHooks()
+    if HooksInstalled or not PlayerTalentFrame then return end
+    HooksInstalled = true
+
+    -- Remove legacy top red button & floating frame if any existed from a prior reload
+    if _G.SoulcorePage4DockBtn then
+        _G.SoulcorePage4DockBtn:Hide()
+    end
+    if _G.SoulcorePage4Frame then
+        _G.SoulcorePage4Frame:Hide()
+    end
+
+    -- Create native bottom tab #5 inheriting Blizzard's exact CharacterFrameTabButtonTemplate
+    local tab = _G.PlayerTalentFrameTab5
+    if not tab then
+        tab = CreateFrame("Button", "PlayerTalentFrameTab5", PlayerTalentFrame, "CharacterFrameTabButtonTemplate")
+        tab:SetID(PAGE4_TAB_ID)
+    end
+    if _G.PlayerTalentFrameTab3 then
+        tab:SetFrameLevel(_G.PlayerTalentFrameTab3:GetFrameLevel())
+    end
+
+    tab:SetScript("OnClick", function(self)
+        PanelTemplates_SetTab(PlayerTalentFrame, PAGE4_TAB_ID)
+        PlayerTalentFrame_Refresh()
+        PlaySound("igCharacterInfoTab")
         requestSync(false, false)
     end)
+    tab:SetScript("OnEnter", function(self)
+        local tree = getActiveTree()
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if tree then
+            local s = LastState
+            local spent = (s and isViewingActiveTalentGroup() and s.page4Used) or 0
+            GameTooltip:AddLine(string.format("%s（已投入 %d / 20 点）", tree.title, spent), 1.0, 0.82, 0.0)
+            GameTooltip:AddLine(tree.subtitle, 0.90, 0.90, 0.90, true)
+        else
+            GameTooltip:AddLine("第 4 系进阶天赋", 1.0, 0.82, 0.0)
+        end
+        GameTooltip:Show()
+    end)
+    tab:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+    NativeTab = tab
 
+    buildNativeCanvas()
+
+    -- Post-hook PlayerTalentFrame_UpdateTabs so Tab 5 stays anchored & sized after every Blizzard update
+    hooksecurefunc("PlayerTalentFrame_UpdateTabs", function()
+        syncBottomTabStrip()
+        if isPage4TabSelected() then
+            updateNativePointsBar(getActiveTree())
+        end
+    end)
+
+    -- Post-hook PlayerTalentFrame_UpdateControls so PreviewBar hides cleanly while on Tab 5
+    hooksecurefunc("PlayerTalentFrame_UpdateControls", function()
+        if isPage4TabSelected() then
+            if PlayerTalentFramePreviewBar then
+                PlayerTalentFramePreviewBar:Hide()
+            end
+            if PlayerTalentFramePointsBar then
+                PlayerTalentFramePointsBar:SetPoint("BOTTOM", PlayerTalentFrame, "BOTTOM", 0, 81)
+            end
+        end
+    end)
+
+    -- Wrap PlayerTalentFrame_Refresh so Tab 5 renders our native canvas without calling GetTalentTabInfo(5)
+    local origRefresh = _G.PlayerTalentFrame_Refresh
+    _G.PlayerTalentFrame_Refresh = function(...)
+        if isPage4TabSelected() then
+            PlayerTalentFrame_Update()
+            renderPage4NativeView()
+        else
+            restoreNativeOldTabView()
+            if origRefresh then
+                return origRefresh(...)
+            end
+        end
+    end
+
+    PlayerTalentFrame:HookScript("OnShow", function()
+        syncBottomTabStrip()
+        requestSync(false, false)
+        if isPage4TabSelected() then
+            renderPage4NativeView()
+        end
+    end)
+
+    -- Enrich trainer talent-wipe confirmation dialog when Page 4 points exist
     if StaticPopupDialogs and StaticPopupDialogs["CONFIRM_TALENT_WIPE"] then
         local origOnShow = StaticPopupDialogs["CONFIRM_TALENT_WIPE"].OnShow
         StaticPopupDialogs["CONFIRM_TALENT_WIPE"].OnShow = function(self, ...)
             if origOnShow then origOnShow(self, ...) end
             if LastState and (LastState.page4Used or 0) > 0 and self.text then
                 local cur = self.text:GetText() or ""
-                local note = string.format("\n|cffFFD24A（本次洗天赋将一并返还：老三页 %d 点 + 第 4 页灵魂进阶 %d 点）|r",
+                local note = string.format("\n|cffFFD24A（本次洗天赋将一并返还：前三系 %d 点 + 第 4 系 %d 点）|r",
                     LastState.oldUsed or 0, LastState.page4Used or 0)
-                if not string.find(cur, "第 4 页灵魂进阶", 1, true) then
+                if not string.find(cur, "第 4 系", 1, true) then
                     self.text:SetText(cur .. note)
                 end
             end
         end
     end
+
+    syncBottomTabStrip()
+end
+
+local function openPage4TabNow()
+    if not PlayerTalentFrame and type(TalentFrame_LoadUI) == "function" then
+        pcall(TalentFrame_LoadUI)
+    end
+    installTalentUIHooks()
+    if not PlayerTalentFrame then return end
+    if not PlayerTalentFrame:IsShown() then
+        ShowUIPanel(PlayerTalentFrame)
+    end
+    if PlayerTalentFrame.pet and _G.PlayerSpecTab1 then
+        PlayerSpecTab_OnClick(_G.PlayerSpecTab1)
+    end
+    PanelTemplates_SetTab(PlayerTalentFrame, PAGE4_TAB_ID)
+    PlayerTalentFrame_Refresh()
 end
 
 _G.SoulcorePage4OnConfigReady = function()
-    if LastState ~= nil then
-        local shouldOpen = PendingOpen
-        PendingOpen = false
-        refreshUI(LastState)
-        if shouldOpen and Frame then Frame:Show() end
+    if HooksInstalled then
+        syncBottomTabStrip()
+    end
+    if PendingOpenTab then
+        PendingOpenTab = false
+        openPage4TabNow()
+    elseif isPage4TabSelected() then
+        renderPage4NativeView()
     end
 end
 
+-- ============================================================================
+-- AIO Server <-> Client Handlers
+-- ============================================================================
 local Handlers = AIO.AddHandlers("SoulcorePage4", {})
 
 function Handlers.Sync(player, state, openUI)
     LastState = state
+    if HooksInstalled then
+        syncBottomTabStrip()
+    end
+    local shouldSelect = openUI or PendingOpenTab
     local C = getCfg()
     if not C or not C.TREES then
-        if openUI then PendingOpen = true end
+        if shouldSelect then PendingOpenTab = true end
         return
     end
-    local shouldOpen = openUI or PendingOpen
-    PendingOpen = false
-    refreshUI(state)
-    if shouldOpen and Frame then Frame:Show() end
+    PendingOpenTab = false
+    if shouldSelect then
+        openPage4TabNow()
+    elseif isPage4TabSelected() then
+        renderPage4NativeView()
+    end
 end
 
 function Handlers.LearnResult(player, errCode, state)
     if state then
         LastState = state
-        refreshUI(state)
     end
-    local C = getCfg()
-    local msg = (C and C.ERROR_TEXT and C.ERROR_TEXT[errCode]) or tostring(errCode)
+    if isPage4TabSelected() then
+        renderPage4NativeView()
+    end
     if errCode == "OK" then
-        DEFAULT_CHAT_FRAME:AddMessage("|cff55FF55[灵魂进阶]|r " .. msg)
+        PlaySound("igCharacterInfoTab")
     else
-        DEFAULT_CHAT_FRAME:AddMessage("|cffFF5555[灵魂进阶]|r " .. msg)
+        local C = getCfg()
+        local msg = (C and C.ERROR_TEXT and C.ERROR_TEXT[errCode]) or tostring(errCode)
+        if UIErrorsFrame then
+            UIErrorsFrame:AddMessage(msg, 1.0, 0.1, 0.1, 1.0)
+        end
+        DEFAULT_CHAT_FRAME:AddMessage("|cffFF5555[进阶天赋]|r " .. msg)
     end
 end
 
+-- ============================================================================
+-- Lifecycle Events & Slash Commands
+-- ============================================================================
 local Loader = CreateFrame("Frame")
 Loader:RegisterEvent("ADDON_LOADED")
 Loader:RegisterEvent("PLAYER_ENTERING_WORLD")
 Loader:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
 Loader:RegisterEvent("CHARACTER_POINTS_CHANGED")
+Loader:RegisterEvent("PLAYER_TALENT_UPDATE")
+Loader:RegisterEvent("PLAYER_LEVEL_UP")
 Loader:SetScript("OnEvent", function(_, ev, arg1)
     if ev == "ADDON_LOADED" and arg1 == "Blizzard_TalentUI" then
-        tryDock()
+        installTalentUIHooks()
     elseif ev == "PLAYER_ENTERING_WORLD" then
-        tryDock()
+        installTalentUIHooks()
         requestSync(false, true)
-    elseif ev == "ACTIVE_TALENT_GROUP_CHANGED" or ev == "CHARACTER_POINTS_CHANGED" then
-        if Frame and Frame:IsShown() then
-            requestSync(false, false)
+    elseif ev == "ACTIVE_TALENT_GROUP_CHANGED" or ev == "CHARACTER_POINTS_CHANGED" or ev == "PLAYER_TALENT_UPDATE" or ev == "PLAYER_LEVEL_UP" then
+        if PlayerTalentFrame and PlayerTalentFrame:IsShown() then
+            requestSync(false, ev == "ACTIVE_TALENT_GROUP_CHANGED")
+            if isPage4TabSelected() then
+                renderPage4NativeView()
+            end
         end
     end
 end)
@@ -414,8 +1019,10 @@ end)
 SLASH_SOULCOREPAGE41 = "/page4"
 SLASH_SOULCOREPAGE42 = "/进阶天赋"
 SlashCmdList["SOULCOREPAGE4"] = function()
+    PendingOpenTab = true
+    openPage4TabNow()
     requestSync(true, true)
 end
 
-tryDock()
+installTalentUIHooks()
 requestSync(false, false)
