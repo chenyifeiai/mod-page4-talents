@@ -67,8 +67,13 @@
 -- WHERE `entry` IN (83901, 83902) OR `entry` BETWEEN 83000 AND 83999;
 
 -- ============================================================================
--- INSERT 定稿（未执行；语法合法但严禁未经 BOSS 合炉令执行）
+-- INSERT 定稿（幂等前置清理 + 四表落库；回滚段已迁至 data/sql/uninstall/drop_creature_template_page4_summons.sql）
 -- ============================================================================
+
+DELETE FROM `creature_template_spell` WHERE `CreatureID` IN (83901, 83902);
+DELETE FROM `creature_template_model` WHERE `CreatureID` IN (83901, 83902);
+DELETE FROM `creature_template_locale` WHERE `entry` IN (83901, 83902);
+DELETE FROM `creature_template` WHERE `entry` IN (83901, 83902);
 
 INSERT INTO `creature_template` (
     `entry`, `difficulty_entry_1`, `difficulty_entry_2`, `difficulty_entry_3`,
@@ -134,10 +139,4 @@ INSERT INTO `creature_template_locale` (`entry`, `locale`, `Name`, `Title`, `Ver
 (83901, 'zhCN', '精锐骸骨法师', '', NULL),
 (83902, 'zhCN', '灵界精锐土元', '', NULL);
 
--- ============================================================================
--- ROLLBACK / DELETE (未执行，回滚段保留)
--- ============================================================================
-DELETE FROM `creature_template_spell` WHERE `CreatureID` IN (83901, 83902);
-DELETE FROM `creature_template_model` WHERE `CreatureID` IN (83901, 83902);
-DELETE FROM `creature_template_locale` WHERE `entry` IN (83901, 83902);
-DELETE FROM `creature_template` WHERE `entry` IN (83901, 83902);
+-- Rollback DELETE statements moved to data/sql/uninstall/drop_creature_template_page4_summons.sql

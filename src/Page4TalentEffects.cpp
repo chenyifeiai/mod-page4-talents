@@ -143,6 +143,47 @@ namespace Page4Talents
             RefreshShamanEarthwardenStance(player);
     }
 
+    namespace
+    {
+        // Player-castable active spells granted as PLAYERSPELL_TEMPORARY (never pollutes character_spell;
+        // character_page4_talent remains single source of truth; removed cleanly on spec change / reset).
+        constexpr std::array<uint32, 13> ALL_PAGE4_ACTIVE_SPELL_IDS = {
+            Page4SpellIds::DK_BONE_BOLT,              // 601 -> 83021
+            Page4SpellIds::DK_LICH_BONE_SHIELD,       // 606 -> 83023
+            Page4SpellIds::DK_FROSTBONE_LORD,         // 609 -> 83024
+            Page4SpellIds::DK_LICH_FORM,              // 610 -> 83025
+            Page4SpellIds::MAGE_TIME_BEACON,          // 801 -> 83121
+            Page4SpellIds::MAGE_TIME_STITCH,          // 801 -> 83122
+            Page4SpellIds::MAGE_CHRONO_PURIFY,        // 808 -> 83126
+            Page4SpellIds::MAGE_REWIND_FIELD,         // 809 -> 83127
+            Page4SpellIds::MAGE_ETERNAL_ANCHOR,       // 810 -> 83128
+            Page4SpellIds::SHAMAN_EARTH_HOWL_TAUNT,   // 701 -> 83222
+            Page4SpellIds::SHAMAN_SELF_EARTH_SHIELD,  // 705 -> 83225
+            Page4SpellIds::SHAMAN_TITAN_ROCK,         // 709 -> 83227
+            Page4SpellIds::SHAMAN_SPIRIT_EARTH_ELEM   // 710 -> 83228
+        };
+
+        constexpr std::array<uint32, 2> ActiveSpellIdsForNode(uint16 nodeId)
+        {
+            switch (nodeId)
+            {
+                case 601: return { Page4SpellIds::DK_BONE_BOLT,             0 };
+                case 606: return { Page4SpellIds::DK_LICH_BONE_SHIELD,      0 };
+                case 609: return { Page4SpellIds::DK_FROSTBONE_LORD,        0 };
+                case 610: return { Page4SpellIds::DK_LICH_FORM,             0 };
+                case 801: return { Page4SpellIds::MAGE_TIME_BEACON,         Page4SpellIds::MAGE_TIME_STITCH };
+                case 808: return { Page4SpellIds::MAGE_CHRONO_PURIFY,       0 };
+                case 809: return { Page4SpellIds::MAGE_REWIND_FIELD,        0 };
+                case 810: return { Page4SpellIds::MAGE_ETERNAL_ANCHOR,      0 };
+                case 701: return { Page4SpellIds::SHAMAN_EARTH_HOWL_TAUNT,  0 };
+                case 705: return { Page4SpellIds::SHAMAN_SELF_EARTH_SHIELD, 0 };
+                case 709: return { Page4SpellIds::SHAMAN_TITAN_ROCK,        0 };
+                case 710: return { Page4SpellIds::SHAMAN_SPIRIT_EARTH_ELEM, 0 };
+                default:  return { 0, 0 };
+            }
+        }
+    }
+
     void Page4EffectStateMgr::RemoveSpecEffects(Player* player, uint8 /*spec*/)
     {
         if (!player)
@@ -156,6 +197,12 @@ namespace Page4Talents
             player->RemoveAurasDueToSpell(auraId);
         for (uint32 auraId : Page4SpellIds::SHAMAN_PASSIVE_AURA_IDS)
             player->RemoveAurasDueToSpell(auraId);
+
+        for (uint32 spellId : ALL_PAGE4_ACTIVE_SPELL_IDS)
+        {
+            if (IsRegisteredSpell(spellId))
+                player->removeSpell(spellId, SPEC_MASK_ALL, true, true);
+        }
     }
 
     void Page4EffectStateMgr::OnNodeLearned(Player* player, Page4NodeDef const& node, uint8 /*newRank*/)
@@ -170,6 +217,12 @@ namespace Page4Talents
         // Safe no-op until step2b-3 loads 83xxx into Spell.dbc.
         if (IsRegisteredSpell(passiveAuraId) && !player->HasAura(passiveAuraId))
             player->AddAura(passiveAuraId, player);
+
+        for (uint32 activeSpellId : ActiveSpellIdsForNode(node.nodeId))
+        {
+            if (activeSpellId != 0 && IsRegisteredSpell(activeSpellId) && !player->HasSpell(activeSpellId))
+                player->learnSpell(activeSpellId, true);
+        }
 
         if (node.classId == CLASS_SHAMAN && node.nodeId == 701)
             RefreshShamanEarthwardenStance(player);
@@ -1054,33 +1107,103 @@ namespace Page4Talents
         }
     };
 
-    // 83024 - 霜骸领主 (lifecycle-only summon skeleton; creature entry & stats 待确认)
+    // 83024 - 霜骸领主 (despawn old tracked summons BEFORE handle_immediate spawns the new ones)
     class spell_page4_dk_frostbone_lord : public SpellScript
     {
         PrepareSpellScript(spell_page4_dk_frostbone_lord);
 
-        void HandleAfterCast()
+        void HandleBeforeCast()
         {
             Player* dk = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
             uint8 rank = 0;
             if (!Page4EffectStateMgr::CheckEffectGuard(dk, CLASS_DEATH_KNIGHT, 609, rank))
                 return;
 
-            // 83901 (精锐骸骨法师) 专属脚本已落位 Page4TalentSummons.cpp（npc_page4_dk_elite_skeletal_mage）；
-            // 此处负责重召前清理旧实例，建表 SQL 与 TBD-S10 子法术 ID 待终审与分配。
+            // Spell.cpp:4051 (BeforeCast) runs BEFORE 4243 (handle_immediate -> EffectSummonType -> IsSummonedBy).
+            // Despawning here cleans only previous instances and never kills the newly summoned creatures.
             Page4PlayerRuntimeState& state = sPage4EffectState->GetOrCreateState(dk->GetGUID().GetCounter());
             sPage4EffectState->DespawnTrackedSummons(dk, state.dkFrostboneSummons);
         }
 
         void Register() override
         {
-            AfterCast += SpellCastFn(spell_page4_dk_frostbone_lord::HandleAfterCast);
+            BeforeCast += SpellCastFn(spell_page4_dk_frostbone_lord::HandleBeforeCast);
         }
     };
 
     // =========================================================================
-    // Shaman · Earthwarden SpellScripts (skeleton)
+    // Shaman · Earthwarden SpellScripts
     // =========================================================================
+
+    // 83203 - 盾脉雷震（被动光环：格挡触发 83223，规则见 spell_proc 83203: ProcFlags=40, HitMask=64, Cooldown=1500ms）
+    class spell_page4_shaman_shield_pulse_proc : public AuraScript
+    {
+        PrepareAuraScript(spell_page4_shaman_shield_pulse_proc);
+
+        bool CheckProc(ProcEventInfo& /*eventInfo*/)
+        {
+            Player* shaman = GetTarget() ? GetTarget()->ToPlayer() : nullptr;
+            uint8 rank = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(shaman, CLASS_SHAMAN, 703, rank))
+                return false;
+
+            return sPage4EffectState->IsShamanStanceActive(shaman->GetGUID().GetCounter());
+        }
+
+        void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo& /*eventInfo*/)
+        {
+            PreventDefaultAction();
+
+            Player* shaman = GetTarget() ? GetTarget()->ToPlayer() : nullptr;
+            if (!shaman || !Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::SHAMAN_SHIELD_PULSE))
+                return;
+
+            shaman->CastSpell(shaman, Page4SpellIds::SHAMAN_SHIELD_PULSE, true);
+        }
+
+        void Register() override
+        {
+            DoCheckProc += AuraCheckProcFn(spell_page4_shaman_shield_pulse_proc::CheckProc);
+            OnEffectProc += AuraEffectProcFn(spell_page4_shaman_shield_pulse_proc::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+        }
+    };
+
+    // 83204 - 地裂震荡（被动光环：火新星/闪电链施放触发 83224，规则见 spell_proc 83204: ProcFlags=81920, SpellPhaseMask=1 CAST）
+    class spell_page4_shaman_earth_shatter_proc : public AuraScript
+    {
+        PrepareAuraScript(spell_page4_shaman_earth_shatter_proc);
+
+        bool CheckProc(ProcEventInfo& eventInfo)
+        {
+            SpellInfo const* procSpell = eventInfo.GetSpellInfo();
+            if (!procSpell || !IsShamanAoeShockTriggerSpell(procSpell->Id))
+                return false;
+
+            Player* shaman = GetTarget() ? GetTarget()->ToPlayer() : nullptr;
+            uint8 rank = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(shaman, CLASS_SHAMAN, 704, rank))
+                return false;
+
+            return sPage4EffectState->IsShamanStanceActive(shaman->GetGUID().GetCounter());
+        }
+
+        void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo& /*eventInfo*/)
+        {
+            PreventDefaultAction();
+
+            Player* shaman = GetTarget() ? GetTarget()->ToPlayer() : nullptr;
+            if (!shaman || !Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::SHAMAN_EARTH_SHATTER))
+                return;
+
+            shaman->CastSpell(shaman, Page4SpellIds::SHAMAN_EARTH_SHATTER, true);
+        }
+
+        void Register() override
+        {
+            DoCheckProc += AuraCheckProcFn(spell_page4_shaman_earth_shatter_proc::CheckProc);
+            OnEffectProc += AuraEffectProcFn(spell_page4_shaman_earth_shatter_proc::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+        }
+    };
 
     // 83223 - 盾脉雷震 (block mana return capped by Cap_mana_60s_pct)
     class spell_page4_shaman_shield_pulse : public SpellScript
@@ -1228,45 +1351,49 @@ namespace Page4Talents
         }
     };
 
-    // 83228 - 灵界精锐土元守护 (lifecycle-only summon skeleton; creature entry & stats 待确认)
+    // 83228 - 灵界精锐土元守护 (despawn old tracked summon BEFORE handle_immediate spawns the new one)
     class spell_page4_shaman_spirit_earth_elem : public SpellScript
     {
         PrepareSpellScript(spell_page4_shaman_spirit_earth_elem);
 
-        void HandleAfterCast()
+        void HandleBeforeCast()
         {
             Player* shaman = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
             uint8 rank = 0;
             if (!Page4EffectStateMgr::CheckEffectGuard(shaman, CLASS_SHAMAN, 710, rank))
                 return;
 
-            // 83902 (灵界精锐土元) 专属脚本已落位 Page4TalentSummons.cpp（npc_page4_shaman_spirit_earth_elem），
-            // 25%/PVP 12.5% 分伤挂载本文件 UnitScript::OnDamage；建表 SQL 与 TBD-S10 子法术 ID 待终审与分配。
+            // Spell.cpp:4051 (BeforeCast) runs BEFORE 4243 (handle_immediate -> EffectSummonType -> IsSummonedBy).
+            // Despawning here cleans only previous instances and never kills the newly summoned elemental.
             Page4PlayerRuntimeState& state = sPage4EffectState->GetOrCreateState(shaman->GetGUID().GetCounter());
             sPage4EffectState->DespawnTrackedSummons(shaman, state.shamanEarthElemSummons);
         }
 
         void Register() override
         {
-            AfterCast += SpellCastFn(spell_page4_shaman_spirit_earth_elem::HandleAfterCast);
+            BeforeCast += SpellCastFn(spell_page4_shaman_spirit_earth_elem::HandleBeforeCast);
         }
     };
 }
 
 void AddSC_mod_page4_talent_effects()
 {
-    new Page4Talents::Page4TalentUnitScript();
+    using namespace Page4Talents;
 
-    RegisterSpellScript(Page4Talents::spell_page4_mage_timeweaver_proc);
-    RegisterSpellScript(Page4Talents::spell_page4_mage_time_beacon);
+    new Page4TalentUnitScript();
 
-    RegisterSpellScript(Page4Talents::spell_page4_dk_bone_bolt);
-    RegisterSpellScript(Page4Talents::spell_page4_dk_plague_detonate);
-    RegisterSpellScript(Page4Talents::spell_page4_dk_frostbone_lord);
+    RegisterSpellScript(spell_page4_mage_timeweaver_proc);
+    RegisterSpellScript(spell_page4_mage_time_beacon);
 
-    RegisterSpellScript(Page4Talents::spell_page4_shaman_shield_pulse);
+    RegisterSpellScript(spell_page4_dk_bone_bolt);
+    RegisterSpellScript(spell_page4_dk_plague_detonate);
+    RegisterSpellScript(spell_page4_dk_frostbone_lord);
+
+    RegisterSpellScript(spell_page4_shaman_shield_pulse_proc);
+    RegisterSpellScript(spell_page4_shaman_shield_pulse);
+    RegisterSpellScript(spell_page4_shaman_earth_shatter_proc);
     RegisterSpellAndAuraScriptPair(
-        Page4Talents::spell_page4_shaman_earth_shatter,
-        Page4Talents::spell_page4_shaman_earth_shatter_aura);
-    RegisterSpellScript(Page4Talents::spell_page4_shaman_spirit_earth_elem);
+        spell_page4_shaman_earth_shatter,
+        spell_page4_shaman_earth_shatter_aura);
+    RegisterSpellScript(spell_page4_shaman_spirit_earth_elem);
 }
