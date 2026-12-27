@@ -93,12 +93,19 @@ namespace Page4Talents
         bool isSpecFrozen = false;
     };
 
-    // Currently enabled Wave-1 Page 4 classes (6=DK, 7=Shaman, 8=Mage)
+    // All 10 playable WotLK classes enabled for Page 4 Talents (1..9, 11)
     constexpr bool IsSupportedPage4Class(uint8 classId)
     {
-        return classId == CLASS_DEATH_KNIGHT
+        return classId == CLASS_WARRIOR
+            || classId == CLASS_PALADIN
+            || classId == CLASS_HUNTER
+            || classId == CLASS_ROGUE
+            || classId == CLASS_PRIEST
+            || classId == CLASS_DEATH_KNIGHT
             || classId == CLASS_SHAMAN
-            || classId == CLASS_MAGE;
+            || classId == CLASS_MAGE
+            || classId == CLASS_WARLOCK
+            || classId == CLASS_DRUID;
     }
 
     // Pure snapshot builder (zero core dependencies; mirrors Page4TalentLedger.cpp:446-520 rules)

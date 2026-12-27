@@ -118,13 +118,70 @@ namespace Page4Talents
         }
     }
 
-    // 30 template nodes across 3 classes (10 per class).
+    // 100 nodes across all 10 playable classes (10 per class).
     // Note: prereqMinRank is finalized at 1 for all prereqs (#944/#945); pacing enforced by tier thresholds (T2=5, T3=10, T4=15).
-    // Note: effectSpellId backfilled 30/30 with 1:1 passive tracking aura IDs (0 kept at 0):
-    //       DK 601..610 -> 83001..83010; Shaman 701..710 -> 83201..83210; Mage 801..810 -> 83101..83110.
-    //       Aligned verbatim with Page4TalentEffects.h::Page4SpellIds::*_PASSIVE_AURA_IDS (compile-time checked).
-    //       26 functional/active/proc/debuff sub-spells (83021..83028, 83121..83130, 83221..83228) are 1:N and stay in Page4SpellIds.
-    inline constexpr std::array<Page4NodeDef, 30> PAGE4_NODES = { {
+    // Note: effectSpellId backfilled 100/100 with 1:1 passive tracking aura IDs (compile-time checked against Page4SpellIds).
+    inline constexpr std::array<Page4NodeDef, 100> PAGE4_NODES = { {
+        // ---- Warrior (CLASS_WARRIOR = 1): 角斗士 ----
+        { 101, CLASS_WARRIOR,  1, 1,  0, 1,   0, 0,   0, "角斗誓约",     83301 },
+        { 102, CLASS_WARRIOR,  2, 1,  0, 3,   0, 0,   0, "重盾专精",     83302 },
+        { 103, CLASS_WARRIOR,  3, 1,  0, 2,   0, 0,   0, "铁血步法",     83303 },
+        { 104, CLASS_WARRIOR,  4, 2,  5, 3, 101, 1,   0, "连环盾击",     83304 },
+        { 105, CLASS_WARRIOR,  5, 2,  5, 3, 101, 1,   0, "裂甲盾缘",     83305 },
+        { 106, CLASS_WARRIOR,  6, 2,  5, 2,   0, 0,   0, "碎盾重击",     83306 },
+        { 107, CLASS_WARRIOR,  7, 3, 10, 3, 104, 1,   0, "血沙斗气",     83307 },
+        { 108, CLASS_WARRIOR,  8, 3, 10, 2, 105, 1,   0, "震荡盾波",     83308 },
+        { 109, CLASS_WARRIOR,  9, 4, 15, 1, 107, 1, 110, "斯巴达战吼",   83309 },
+        { 110, CLASS_WARRIOR, 10, 4, 15, 1, 108, 1, 109, "决斗旌旗",     83310 },
+
+        // ---- Paladin (CLASS_PALADIN = 2): 神圣裁决 ----
+        { 201, CLASS_PALADIN,  1, 1,  0, 1,   0, 0,   0, "裁决圣典",     83401 },
+        { 202, CLASS_PALADIN,  2, 1,  0, 3,   0, 0,   0, "圣火箭弦",     83402 },
+        { 203, CLASS_PALADIN,  3, 1,  0, 2,   0, 0,   0, "光棱折射",     83403 },
+        { 204, CLASS_PALADIN,  4, 2,  5, 3, 201, 1,   0, "远距审判官",   83404 },
+        { 205, CLASS_PALADIN,  5, 2,  5, 3, 201, 1,   0, "烙印贯通",     83405 },
+        { 206, CLASS_PALADIN,  6, 2,  5, 2,   0, 0,   0, "破晓圣枪",     83406 },
+        { 207, CLASS_PALADIN,  7, 3, 10, 3, 204, 1,   0, "圣辉共鸣",     83407 },
+        { 208, CLASS_PALADIN,  8, 3, 10, 2, 205, 1,   0, "光盾护体",     83408 },
+        { 209, CLASS_PALADIN,  9, 4, 15, 1, 207, 1, 210, "天罚光炮",     83409 },
+        { 210, CLASS_PALADIN, 10, 4, 15, 1, 208, 1, 209, "大审判官形态", 83410 },
+
+        // ---- Hunter (CLASS_HUNTER = 3): 兽王游侠 ----
+        { 301, CLASS_HUNTER,  1, 1,  0, 1,   0, 0,   0, "莫克纳萨双刃", 83501 },
+        { 302, CLASS_HUNTER,  2, 1,  0, 3,   0, 0,   0, "野性合击",     83502 },
+        { 303, CLASS_HUNTER,  3, 1,  0, 2,   0, 0,   0, "游侠韧皮",     83503 },
+        { 304, CLASS_HUNTER,  4, 2,  5, 3, 301, 1,   0, "撕裂双爪",     83504 },
+        { 305, CLASS_HUNTER,  5, 2,  5, 3, 301, 1,   0, "兽群呼应",     83505 },
+        { 306, CLASS_HUNTER,  6, 2,  5, 2,   0, 0,   0, "荒野旋斩",     83506 },
+        { 307, CLASS_HUNTER,  7, 3, 10, 3, 304, 1,   0, "血脉狂猎",     83507 },
+        { 308, CLASS_HUNTER,  8, 3, 10, 2, 305, 1,   0, "猎手反击",     83508 },
+        { 309, CLASS_HUNTER,  9, 4, 15, 1, 307, 1, 310, "雷克萨战嚎",   83509 },
+        { 310, CLASS_HUNTER, 10, 4, 15, 1, 308, 1, 309, "荒野奔袭",     83510 },
+
+        // ---- Rogue (CLASS_ROGUE = 4): 影剑客 ----
+        { 401, CLASS_ROGUE,  1, 1,  0, 1,   0, 0,   0, "影剑盟约",     83601 },
+        { 402, CLASS_ROGUE,  2, 1,  0, 3,   0, 0,   0, "剑心铁骨",     83602 },
+        { 403, CLASS_ROGUE,  3, 1,  0, 2,   0, 0,   0, "借力回气",     83603 },
+        { 404, CLASS_ROGUE,  4, 2,  5, 3, 401, 1,   0, "旋刃群嘲",     83604 },
+        { 405, CLASS_ROGUE,  5, 2,  5, 3, 401, 1,   0, "剑幕护盾",     83605 },
+        { 406, CLASS_ROGUE,  6, 2,  5, 2,   0, 0,   0, "影步卸力",     83606 },
+        { 407, CLASS_ROGUE,  7, 3, 10, 3, 404, 1,   0, "饮血剑舞",     83607 },
+        { 408, CLASS_ROGUE,  8, 3, 10, 2, 405, 1,   0, "封喉截脉",     83608 },
+        { 409, CLASS_ROGUE,  9, 4, 15, 1, 407, 1, 410, "幻影残像",     83609 },
+        { 410, CLASS_ROGUE, 10, 4, 15, 1, 408, 1, 409, "赤红剑域",     83610 },
+
+        // ---- Priest (CLASS_PRIEST = 5): 炽天使 ----
+        { 501, CLASS_PRIEST,  1, 1,  0, 1,   0, 0,   0, "炽天圣约",     83701 },
+        { 502, CLASS_PRIEST,  2, 1,  0, 3,   0, 0,   0, "圣言咏唱",     83702 },
+        { 503, CLASS_PRIEST,  3, 1,  0, 2,   0, 0,   0, "光羽护身",     83703 },
+        { 504, CLASS_PRIEST,  4, 2,  5, 3, 501, 1,   0, "净火燎原",     83704 },
+        { 505, CLASS_PRIEST,  5, 2,  5, 3, 501, 1,   0, "苦修审讯",     83705 },
+        { 506, CLASS_PRIEST,  6, 2,  5, 2,   0, 0,   0, "圣罚新星",     83706 },
+        { 507, CLASS_PRIEST,  7, 3, 10, 3, 504, 1,   0, "光涌瞬击",     83707 },
+        { 508, CLASS_PRIEST,  8, 3, 10, 2, 505, 1,   0, "圣洁烙印",     83708 },
+        { 509, CLASS_PRIEST,  9, 4, 15, 1, 507, 1, 510, "六翼炽天使",   83709 },
+        { 510, CLASS_PRIEST, 10, 4, 15, 1, 508, 1, 509, "圣焰天降",     83710 },
+
         // ---- Death Knight (CLASS_DEATH_KNIGHT = 6): 死灵法师 ----
         { 601, CLASS_DEATH_KNIGHT,  1, 1,  0, 1,   0, 0,   0, "死灵法典",     83001 },
         { 602, CLASS_DEATH_KNIGHT,  2, 1,  0, 3,   0, 0,   0, "魂力转注",     83002 },
@@ -160,9 +217,33 @@ namespace Page4Talents
         { 808, CLASS_MAGE,  8, 3, 10, 2, 805, 1,   0, "时空驱散",     83108 },
         { 809, CLASS_MAGE,  9, 4, 15, 1, 807, 1, 810, "时光回溯领域", 83109 },
         { 810, CLASS_MAGE, 10, 4, 15, 1, 808, 1, 809, "永恒时空锚点", 83110 },
+
+        // ---- Warlock (CLASS_WARLOCK = 9): 黑暗神格 ----
+        { 901, CLASS_WARLOCK,  1, 1,  0, 1,   0, 0,   0, "黑暗神格",     83801 },
+        { 902, CLASS_WARLOCK,  2, 1,  0, 3,   0, 0,   0, "深渊魔甲",     83802 },
+        { 903, CLASS_WARLOCK,  3, 1,  0, 2,   0, 0,   0, "邪血沸腾",     83803 },
+        { 904, CLASS_WARLOCK,  4, 2,  5, 3, 901, 1,   0, "冥火震爆",     83804 },
+        { 905, CLASS_WARLOCK,  5, 2,  5, 3, 901, 1,   0, "噬魂回春",     83805 },
+        { 906, CLASS_WARLOCK,  6, 2,  5, 2,   0, 0,   0, "邪能魂盾",     83806 },
+        { 907, CLASS_WARLOCK,  7, 3, 10, 3, 904, 1,   0, "恶魔共生壁垒", 83807 },
+        { 908, CLASS_WARLOCK,  8, 3, 10, 2, 905, 1,   0, "虚空震慑",     83808 },
+        { 909, CLASS_WARLOCK,  9, 4, 15, 1, 907, 1, 910, "深渊魔躯",     83809 },
+        { 910, CLASS_WARLOCK, 10, 4, 15, 1, 908, 1, 909, "虚空领主盟约", 83810 },
+
+        // ---- Druid (CLASS_DRUID = 11): 古树守卫 ----
+        { 1101, CLASS_DRUID,  1, 1,  0, 1,    0, 0,    0, "古树之种",   84101 },
+        { 1102, CLASS_DRUID,  2, 1,  0, 3,    0, 0,    0, "蔓生根须",   84102 },
+        { 1103, CLASS_DRUID,  3, 1,  0, 2,    0, 0,    0, "荆棘甲胄",   84103 },
+        { 1104, CLASS_DRUID,  4, 2,  5, 3, 1101, 1,    0, "孢子爆裂",   84104 },
+        { 1105, CLASS_DRUID,  5, 2,  5, 3, 1101, 1,    0, "树灵共生",   84105 },
+        { 1106, CLASS_DRUID,  6, 2,  5, 2,    0, 0,    0, "爆裂荆棘",   84106 },
+        { 1107, CLASS_DRUID,  7, 3, 10, 3, 1104, 1,    0, "林海卫队",   84107 },
+        { 1108, CLASS_DRUID,  8, 3, 10, 2, 1105, 1,    0, "翠绿回馈",   84108 },
+        { 1109, CLASS_DRUID,  9, 4, 15, 1, 1107, 1, 1110, "世界树化身", 84109 },
+        { 1110, CLASS_DRUID, 10, 4, 15, 1, 1108, 1, 1109, "铁木圣域",   84110 },
     } };
 
-    inline std::array<Page4NodeDef, 30> const& GetAllPage4Nodes()
+    inline std::array<Page4NodeDef, 100> const& GetAllPage4Nodes()
     {
         return PAGE4_NODES;
     }

@@ -95,15 +95,16 @@ namespace Page4Talents
         if (!player)
             return false;
 
-#if defined(MOD_PLAYERBOTS)
-        // TBD-02 Option 1: early-out ONLY RandomBots; summoned AltBots & SelfBots keep passive effects.
-        return !sRandomPlayerbotMgr.IsRandomBot(player);
-#else
-        // Conservative degraded fallback without MOD_PLAYERBOTS (logged explicitly at startup):
-        // headless sessions (RandomBot + summoned AltBot) do NOT mount effects,
-        // while page4Used counts are STILL loaded for settlement integrity.
-        return !IsHeadlessSession(player);
-#endif
+        // Deliberate all-10-class safety rule (#1211 Point 1):
+        //   - LoadFromDB ALWAYS loads page4Used counts for ALL sessions (including headless
+        //     WarbandAutonomous / AltBot sessions) so talent point accounting never drifts.
+        //   - However, Page 4 cross-role combat stances & trade-off penalties (e.g. Paladin -55% melee,
+        //     Hunter -55% ranged shots, Priest -40% ally healing, Rogue/Warlock -40% tank DPS)
+        //     are mounted ONLY on real human client sessions (!IsRandomBotPlayer && !IsHeadlessSession),
+        //     because headless AiFactory rotations only cast vanilla 3-tree spells and would otherwise
+        //     suffer Page 4 penalties without executing Page 4 custom 83xxx abilities.
+        //   - When the real player logs back into that character, OnPlayerLogin mounts all Page 4 effects.
+        return !IsRandomBotPlayer(player) && !IsHeadlessSession(player);
     }
 
     bool Page4TalentLedgerMgr::CanMutateLedger(Player* player)

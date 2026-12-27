@@ -70,10 +70,10 @@
 -- INSERT 定稿（幂等前置清理 + 四表落库；回滚段已迁至 data/sql/uninstall/drop_creature_template_page4_summons.sql）
 -- ============================================================================
 
-DELETE FROM `creature_template_spell` WHERE `CreatureID` IN (83901, 83902);
-DELETE FROM `creature_template_model` WHERE `CreatureID` IN (83901, 83902);
-DELETE FROM `creature_template_locale` WHERE `entry` IN (83901, 83902);
-DELETE FROM `creature_template` WHERE `entry` IN (83901, 83902);
+DELETE FROM `creature_template_spell` WHERE `CreatureID` IN (83901, 83902, 83903);
+DELETE FROM `creature_template_model` WHERE `CreatureID` IN (83901, 83902, 83903);
+DELETE FROM `creature_template_locale` WHERE `entry` IN (83901, 83902, 83903);
+DELETE FROM `creature_template` WHERE `entry` IN (83901, 83902, 83903);
 
 INSERT INTO `creature_template` (
     `entry`, `difficulty_entry_1`, `difficulty_entry_2`, `difficulty_entry_3`,
@@ -118,25 +118,43 @@ INSERT INTO `creature_template` (
     1.3, 1, 1, 1,
     0, 0, 1, -5,
     0, 'npc_page4_shaman_spirit_earth_elem', NULL
+),
+-- 83903: 远古树卫（84121 呼唤远古树卫召唤，驻场 18s，每 2.0s 发射荆棘飞刺 83913，强制禁嘲讽、禁饰品/词缀二次 proc；模型克隆自 1964 Treant displayid=18922）
+(
+    83903, 0, 0, 0,
+    0, 0, 'Ancient Grove Guardian', '', NULL, 0,
+    80, 80, 2, 14, 0,
+    1, 1.14286, 1, 1, 20,
+    0, 0, 1, 2000, 2000,
+    1, 1, 1, 0, 2048,
+    0, 0, 4, 12288,
+    0, 0, 0, 0, 0,
+    0, 0, '', 0, 1,
+    1, 1, 1, 1,
+    0, 0, 1, -5,
+    0, 'npc_page4_druid_ancient_treant', NULL
 );
 
 -- 外观模型映射（creature_template_model）
 -- 83901 -> 203 Skeletal Mage displayid=9783 (creature_template_model.sql:145)
 -- 83902 -> 15352 Greater Earth Elemental displayid=14511 (creature_template_model.sql:11638)
+-- 83903 -> 1964 Treant displayid=18922
 INSERT INTO `creature_template_model` (`CreatureID`, `Idx`, `CreatureDisplayID`, `DisplayScale`, `Probability`, `VerifiedBuild`) VALUES
 (83901, 0, 9783, 1.0, 1.0, NULL),
-(83902, 0, 14511, 1.0, 1.0, NULL);
+(83902, 0, 14511, 1.0, 1.0, NULL),
+(83903, 0, 18922, 1.15, 1.0, NULL);
 
 -- 技能模板映射（creature_template_spell）
--- 注意：83902 强制禁嘲讽，严禁在此填入任何嘲讽法术！
--- 下列 2 项子法术 ID 已由大肥鱼 #1158 定版分配并回填（零占用、零冲突）。
+-- 注意：83901/83902/83903 强制禁嘲讽，严禁在此填入任何嘲讽法术！
 INSERT INTO `creature_template_spell` (`CreatureID`, `Index`, `Spell`, `VerifiedBuild`) VALUES
 (83901, 0, 83911, NULL),
-(83902, 0, 83912, NULL);
+(83902, 0, 83912, NULL),
+(83903, 0, 83913, NULL);
 
--- 中文本地化（creature_template_locale，对齐 27829/15352 惯例）
+-- 中文本地化（creature_template_locale，对齐 27829/15352/1964 惯例）
 INSERT INTO `creature_template_locale` (`entry`, `locale`, `Name`, `Title`, `VerifiedBuild`) VALUES
 (83901, 'zhCN', '精锐骸骨法师', '', NULL),
-(83902, 'zhCN', '灵界精锐土元', '', NULL);
+(83902, 'zhCN', '灵界精锐土元', '', NULL),
+(83903, 'zhCN', '远古树卫', '', NULL);
 
 -- Rollback DELETE statements moved to data/sql/uninstall/drop_creature_template_page4_summons.sql

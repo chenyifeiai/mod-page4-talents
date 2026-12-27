@@ -1,38 +1,32 @@
 /*
- * Soulcore Page 4 Talents — Three-Template Effect Mounting Skeleton (Step 2b-2)
- *
- * Pattern references (read-only verified in soulcore-full):
- *   - modules/mod-guild-levels/src/guild_levels_scripts.cpp:19,648-649 (RegisterSpellScript)
- *   - modules/mod-legacy/src/LegacyPerks.cpp:73,1805-1870               (SpellScript style)
- *   - modules/mod-warband-camp/src/GOMoveScripts.cpp:664                (RegisterSpellScript)
- *   - core/src/server/scripts/Spells/spell_priest.cpp:1016-1052         (Vampiric Embrace AuraScript proc)
- *
- * IMPORTANT:
- *   - 83xxx spells are NOT yet in Spell.dbc (step2b-3). Every aura/spell mount and
- *     triggered cast checks IsRegisteredSpell() and safely no-ops when missing.
- *   - All 19 tunable coefficients come exclusively from GetRuntimeCoefficients()
- *     (no duplicated local baseline constants in this file).
- *   - Do NOT invent undocumented values, creature entries, or missing core hooks;
- *     all gaps are annotated 待确认 and listed in STEP1-README.md §10.
+ * Soulcore Page 4 Talents — All-10-Class Authoritative Effect & Stance Engine
  */
 
 #include "Page4TalentEffects.h"
 
+#include "Cell.h"
+#include "CellImpl.h"
 #include "Creature.h"
 #include "DBCStores.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Item.h"
 #include "ItemTemplate.h"
 #include "Log.h"
 #include "Map.h"
+#include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "Page4TalentLedger.h"
 #include "Page4TalentWhitelists.h"
+#include "Pet.h"
 #include "Player.h"
 #include "Random.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
+#include "SpellDefines.h"
+#include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
@@ -40,6 +34,7 @@
 #include "TemporarySummon.h"
 #include "Timer.h"
 #include "Unit.h"
+#include "UnitAI.h"
 
 #include <algorithm>
 #include <cmath>
@@ -47,144 +42,190 @@
 
 namespace Page4Talents
 {
-    Page4EffectStateMgr* Page4EffectStateMgr::instance()
-    {
-        static Page4EffectStateMgr instance;
-        return &instance;
-    }
-
-    bool Page4EffectStateMgr::IsRegisteredSpell(uint32 spellId)
-    {
-        // SpellMgr::GetSpellInfo (core/src/server/game/Spells/SpellMgr.h:744)
-        return spellId != 0 && sSpellMgr->GetSpellInfo(spellId) != nullptr;
-    }
-
-    bool Page4EffectStateMgr::CheckEffectGuard(Player* player, Classes expectedClass, uint16 nodeId, uint8& outRank)
-    {
-        outRank = 0;
-        if (!sPage4TalentLedger->IsEnabled() || !player || !player->IsInWorld())
-            return false;
-
-        if (!Page4TalentLedgerMgr::ShouldApplyEffects(player))
-            return false;
-
-        if (player->getClass() != expectedClass)
-            return false;
-
-        uint8 const rank = sPage4TalentLedger->GetActiveNodeRank(player, nodeId);
-        if (rank == 0)
-            return false;
-
-        outRank = rank;
-        return true;
-    }
-
-    uint32 Page4EffectStateMgr::PassiveAuraIdForNode(Page4NodeDef const& node)
-    {
-        // Single source of truth: PAGE4_NODES::effectSpellId is backfilled 1:1 with the
-        // passive tracking aura ID and compile-time verified against Page4SpellIds::*_PASSIVE_AURA_IDS.
-        return node.effectSpellId;
-    }
-
-    bool Page4EffectStateMgr::HasValidShamanTankWeapons(Player const* player)
-    {
-        if (!player || player->getClass() != CLASS_SHAMAN)
-            return false;
-
-        // Player.h:666-667,1262,1389
-        Item* mainHand = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
-        Item* offHand  = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
-        if (!mainHand || !offHand)
-            return false;
-
-        // ItemTemplate.h:295,396
-        ItemTemplate const* offProto = offHand->GetTemplate();
-        if (!offProto || offProto->Class != ITEM_CLASS_ARMOR || offProto->SubClass != ITEM_SUBCLASS_ARMOR_SHIELD)
-            return false;
-
-        // Exact Rockbiter EnchantID match on main-hand temp enchant slot (step2b-3):
-        //   Item::GetEnchantmentId / TEMP_ENCHANTMENT_SLOT : core/src/server/game/Entities/Item/Item.h:170,304
-        //   Sub-spell mapping (36744..36760 -> 8 EnchantIDs): core/src/server/game/Spells/SpellEffects.cpp:3140-3177,3250-3257
-        uint32 const tempEnchantId = mainHand->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT);
-        return IsShamanRockbiterEnchantId(tempEnchantId);
-    }
-
-    Page4PlayerRuntimeState& Page4EffectStateMgr::GetOrCreateState(uint32 guidLow)
-    {
-        return _states[guidLow];
-    }
-
-    Page4PlayerRuntimeState const* Page4EffectStateMgr::FindState(uint32 guidLow) const
-    {
-        auto it = _states.find(guidLow);
-        return it != _states.end() ? &it->second : nullptr;
-    }
-
-    void Page4EffectStateMgr::MountActiveSpecEffects(Player* player)
-    {
-        if (!sPage4TalentLedger->IsEnabled() || !player || !player->IsInWorld())
-            return;
-
-        if (!Page4TalentLedgerMgr::ShouldApplyEffects(player))
-            return;
-
-        for (Page4NodeDef const& node : GetAllPage4Nodes())
-        {
-            if (node.classId != player->getClass())
-                continue;
-
-            uint8 const rank = sPage4TalentLedger->GetActiveNodeRank(player, node.nodeId);
-            if (rank == 0)
-                continue;
-
-            OnNodeLearned(player, node, rank);
-        }
-
-        if (player->getClass() == CLASS_SHAMAN)
-            RefreshShamanEarthwardenStance(player);
-    }
-
     namespace
     {
-        // Player-castable active spells granted as PLAYERSPELL_TEMPORARY (never pollutes character_spell;
-        // character_page4_talent remains single source of truth; removed cleanly on spec change / reset).
-        constexpr std::array<uint32, 13> ALL_PAGE4_ACTIVE_SPELL_IDS = {
+        bool IsPvpCombatContext(Unit const* a, Unit const* b)
+        {
+            if (a && a->FindMap() && a->FindMap()->IsBattlegroundOrArena())
+                return true;
+            if (b && b->FindMap() && b->FindMap()->IsBattlegroundOrArena())
+                return true;
+            if (a && b && (a->IsControlledByPlayer() && b->IsControlledByPlayer()))
+                return true;
+            return (a && a->IsPvP()) && (b && b->IsPvP());
+        }
+
+        double GetPaladinEffectiveHolySpellPower(Player* paladin)
+        {
+            if (!paladin)
+                return 0.0;
+            double sp = static_cast<double>(std::max(0, paladin->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_HOLY)));
+            uint8 r201 = 0;
+            if (Page4EffectStateMgr::CheckEffectGuard(paladin, CLASS_PALADIN, 201, r201))
+                sp += std::max(0.0f, paladin->GetStat(STAT_STRENGTH)) * PaladinInquisition::STR_TO_SP_RATIO;
+            return sp;
+        }
+
+        double GetPriestEffectiveHolySpellPower(Player* priest)
+        {
+            if (!priest)
+                return 0.0;
+            double sp = static_cast<double>(std::max(0, priest->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_HOLY)));
+            uint8 r501 = 0;
+            if (Page4EffectStateMgr::CheckEffectGuard(priest, CLASS_PRIEST, 501, r501))
+                sp += std::max(0.0f, priest->GetStat(STAT_SPIRIT)) * PriestSeraphim::SPIRIT_TO_SP_RATIO;
+            return sp;
+        }
+
+        // All 42 player-castable active spells granted as PLAYERSPELL_TEMPORARY across all 10 classes.
+        // Never persisted to character_spell; character_page4_talent remains single source of truth;
+        // removed cleanly on spec change and talent reset.
+        constexpr std::array<uint32, 42> ALL_PAGE4_ACTIVE_SPELL_IDS = {
+            // 1. Warrior (4)
+            Page4SpellIds::WARRIOR_SHIELD_CHARGE,      // 101 -> 83322
+            Page4SpellIds::WARRIOR_SHIELDBREAKER_SLAM, // 106 -> 83323
+            Page4SpellIds::WARRIOR_SPARTAN_BATTLE_CRY, // 109 -> 83324
+            Page4SpellIds::WARRIOR_GLADIATOR_BANNER,   // 110 -> 83325
+            // 2. Paladin (4)
+            Page4SpellIds::PALADIN_HOLY_VERDICT_BOLT,   // 201 -> 83421
+            Page4SpellIds::PALADIN_DAWNBREAKER_LANCE,   // 206 -> 83422
+            Page4SpellIds::PALADIN_HEAVENS_BOMBARDMENT, // 209 -> 83423
+            Page4SpellIds::PALADIN_INQUISITOR_FORM,     // 210 -> 83424
+            // 3. Hunter (4)
+            Page4SpellIds::HUNTER_FLANKING_STRIKE,    // 301 -> 83522
+            Page4SpellIds::HUNTER_WILD_AXES_CLEAVE,   // 306 -> 83523
+            Page4SpellIds::HUNTER_MOKNATHAL_ROAR,     // 309 -> 83524
+            Page4SpellIds::HUNTER_WILD_STAMPEDE,      // 310 -> 83525
+            // 4. Rogue (4)
+            Page4SpellIds::ROGUE_SHADOWSTEP_PROVOKE, // 401 -> 83622
+            Page4SpellIds::ROGUE_BLADE_CURTAIN_WARD, // 405 -> 83623
+            Page4SpellIds::ROGUE_PHANTOM_MIRAGE,     // 409 -> 83624
+            Page4SpellIds::ROGUE_CRIMSON_DOMAIN,     // 410 -> 83625
+            // 5. Priest (4)
+            Page4SpellIds::PRIEST_SERAPHIC_SPEAR,    // 501 -> 83722
+            Page4SpellIds::PRIEST_CHASTISE_NOVA,     // 506 -> 83723
+            Page4SpellIds::PRIEST_SIX_WINGED_FORM,   // 509 -> 83724
+            Page4SpellIds::PRIEST_PILLAR_OF_FLAME,   // 510 -> 83725
+            // 6. Death Knight (4)
             Page4SpellIds::DK_BONE_BOLT,              // 601 -> 83021
             Page4SpellIds::DK_LICH_BONE_SHIELD,       // 606 -> 83023
             Page4SpellIds::DK_FROSTBONE_LORD,         // 609 -> 83024
             Page4SpellIds::DK_LICH_FORM,              // 610 -> 83025
+            // 7. Shaman (4)
+            Page4SpellIds::SHAMAN_EARTH_HOWL_TAUNT,   // 701 -> 83222
+            Page4SpellIds::SHAMAN_SELF_EARTH_SHIELD,  // 705 -> 83225
+            Page4SpellIds::SHAMAN_TITAN_ROCK,         // 709 -> 83227
+            Page4SpellIds::SHAMAN_SPIRIT_EARTH_ELEM,  // 710 -> 83228
+            // 8. Mage (5)
             Page4SpellIds::MAGE_TIME_BEACON,          // 801 -> 83121
             Page4SpellIds::MAGE_TIME_STITCH,          // 801 -> 83122
             Page4SpellIds::MAGE_CHRONO_PURIFY,        // 808 -> 83126
             Page4SpellIds::MAGE_REWIND_FIELD,         // 809 -> 83127
             Page4SpellIds::MAGE_ETERNAL_ANCHOR,       // 810 -> 83128
-            Page4SpellIds::SHAMAN_EARTH_HOWL_TAUNT,   // 701 -> 83222
-            Page4SpellIds::SHAMAN_SELF_EARTH_SHIELD,  // 705 -> 83225
-            Page4SpellIds::SHAMAN_TITAN_ROCK,         // 709 -> 83227
-            Page4SpellIds::SHAMAN_SPIRIT_EARTH_ELEM   // 710 -> 83228
+            // 9. Warlock (5)
+            Page4SpellIds::WARLOCK_DEMONIC_PROVOKE,   // 901 -> 83822
+            Page4SpellIds::WARLOCK_DEMONIC_SLASH,     // 901 -> 83823
+            Page4SpellIds::WARLOCK_FEL_SOUL_WARD,     // 906 -> 83824
+            Page4SpellIds::WARLOCK_ABYSSAL_BULWARK,   // 909 -> 83825
+            Page4SpellIds::WARLOCK_VOIDLORD_PACT,     // 910 -> 83826
+            // 11. Druid (4)
+            Page4SpellIds::DRUID_CALL_ANCIENT_GROVE,  // 1101 -> 84121
+            Page4SpellIds::DRUID_EXPLOSIVE_BRAMBLES,  // 1106 -> 84122
+            Page4SpellIds::DRUID_AVATAR_NORDRASSIL,   // 1109 -> 84123
+            Page4SpellIds::DRUID_IRONBARK_SANCTUARY   // 1110 -> 84124
         };
 
         constexpr std::array<uint32, 2> ActiveSpellIdsForNode(uint16 nodeId)
         {
             switch (nodeId)
             {
+                // Warrior
+                case 101: return { Page4SpellIds::WARRIOR_SHIELD_CHARGE,      0 };
+                case 106: return { Page4SpellIds::WARRIOR_SHIELDBREAKER_SLAM, 0 };
+                case 109: return { Page4SpellIds::WARRIOR_SPARTAN_BATTLE_CRY, 0 };
+                case 110: return { Page4SpellIds::WARRIOR_GLADIATOR_BANNER,   0 };
+                // Paladin
+                case 201: return { Page4SpellIds::PALADIN_HOLY_VERDICT_BOLT,   0 };
+                case 206: return { Page4SpellIds::PALADIN_DAWNBREAKER_LANCE,   0 };
+                case 209: return { Page4SpellIds::PALADIN_HEAVENS_BOMBARDMENT, 0 };
+                case 210: return { Page4SpellIds::PALADIN_INQUISITOR_FORM,     0 };
+                // Hunter
+                case 301: return { Page4SpellIds::HUNTER_FLANKING_STRIKE,    0 };
+                case 306: return { Page4SpellIds::HUNTER_WILD_AXES_CLEAVE,   0 };
+                case 309: return { Page4SpellIds::HUNTER_MOKNATHAL_ROAR,     0 };
+                case 310: return { Page4SpellIds::HUNTER_WILD_STAMPEDE,      0 };
+                // Rogue
+                case 401: return { Page4SpellIds::ROGUE_SHADOWSTEP_PROVOKE, 0 };
+                case 405: return { Page4SpellIds::ROGUE_BLADE_CURTAIN_WARD, 0 };
+                case 409: return { Page4SpellIds::ROGUE_PHANTOM_MIRAGE,     0 };
+                case 410: return { Page4SpellIds::ROGUE_CRIMSON_DOMAIN,     0 };
+                // Priest
+                case 501: return { Page4SpellIds::PRIEST_SERAPHIC_SPEAR,    0 };
+                case 506: return { Page4SpellIds::PRIEST_CHASTISE_NOVA,     0 };
+                case 509: return { Page4SpellIds::PRIEST_SIX_WINGED_FORM,   0 };
+                case 510: return { Page4SpellIds::PRIEST_PILLAR_OF_FLAME,   0 };
+                // Death Knight
                 case 601: return { Page4SpellIds::DK_BONE_BOLT,             0 };
                 case 606: return { Page4SpellIds::DK_LICH_BONE_SHIELD,      0 };
                 case 609: return { Page4SpellIds::DK_FROSTBONE_LORD,        0 };
                 case 610: return { Page4SpellIds::DK_LICH_FORM,             0 };
-                case 801: return { Page4SpellIds::MAGE_TIME_BEACON,         Page4SpellIds::MAGE_TIME_STITCH };
-                case 808: return { Page4SpellIds::MAGE_CHRONO_PURIFY,       0 };
-                case 809: return { Page4SpellIds::MAGE_REWIND_FIELD,        0 };
-                case 810: return { Page4SpellIds::MAGE_ETERNAL_ANCHOR,      0 };
+                // Shaman
                 case 701: return { Page4SpellIds::SHAMAN_EARTH_HOWL_TAUNT,  0 };
                 case 705: return { Page4SpellIds::SHAMAN_SELF_EARTH_SHIELD, 0 };
                 case 709: return { Page4SpellIds::SHAMAN_TITAN_ROCK,        0 };
                 case 710: return { Page4SpellIds::SHAMAN_SPIRIT_EARTH_ELEM, 0 };
-                default:  return { 0, 0 };
+                // Mage
+                case 801: return { Page4SpellIds::MAGE_TIME_BEACON,         Page4SpellIds::MAGE_TIME_STITCH };
+                case 808: return { Page4SpellIds::MAGE_CHRONO_PURIFY,       0 };
+                case 809: return { Page4SpellIds::MAGE_REWIND_FIELD,        0 };
+                case 810: return { Page4SpellIds::MAGE_ETERNAL_ANCHOR,      0 };
+                // Warlock
+                case 901: return { Page4SpellIds::WARLOCK_DEMONIC_PROVOKE,  Page4SpellIds::WARLOCK_DEMONIC_SLASH };
+                case 906: return { Page4SpellIds::WARLOCK_FEL_SOUL_WARD,    0 };
+                case 909: return { Page4SpellIds::WARLOCK_ABYSSAL_BULWARK,  0 };
+                case 910: return { Page4SpellIds::WARLOCK_VOIDLORD_PACT,    0 };
+                // Druid
+                case 1101: return { Page4SpellIds::DRUID_CALL_ANCIENT_GROVE, 0 };
+                case 1106: return { Page4SpellIds::DRUID_EXPLOSIVE_BRAMBLES, 0 };
+                case 1109: return { Page4SpellIds::DRUID_AVATAR_NORDRASSIL,  0 };
+                case 1110: return { Page4SpellIds::DRUID_IRONBARK_SANCTUARY, 0 };
+                default:   return { 0, 0 };
             }
         }
 
-        // All 10 classes' native 4th-spec Spellbook SkillLine IDs (SkillLine.dbc 901..910, category 7)
+        // Compile-time cleanup parity proof (#1211 Point 2):
+        // Every active spell granted by ActiveSpellIdsForNode across all 100 nodes MUST be in
+        // ALL_PAGE4_ACTIVE_SPELL_IDS (exact 42/42 bijection, zero duplicates, zero leaks).
+        constexpr bool VerifyActiveSpellCleanupParity()
+        {
+            for (std::size_t i = 0; i < ALL_PAGE4_ACTIVE_SPELL_IDS.size(); ++i)
+            {
+                if (ALL_PAGE4_ACTIVE_SPELL_IDS[i] == 0)
+                    return false;
+                for (std::size_t j = i + 1; j < ALL_PAGE4_ACTIVE_SPELL_IDS.size(); ++j)
+                {
+                    if (ALL_PAGE4_ACTIVE_SPELL_IDS[i] == ALL_PAGE4_ACTIVE_SPELL_IDS[j])
+                        return false;
+                }
+            }
+
+            std::size_t mappedCount = 0;
+            for (Page4NodeDef const& node : PAGE4_NODES)
+            {
+                for (uint32 sid : ActiveSpellIdsForNode(node.nodeId))
+                {
+                    if (sid == 0)
+                        continue;
+                    ++mappedCount;
+                    if (!ContainsSpellIdLinear(ALL_PAGE4_ACTIVE_SPELL_IDS, sid))
+                        return false;
+                }
+            }
+            return mappedCount == ALL_PAGE4_ACTIVE_SPELL_IDS.size();
+        }
+        static_assert(VerifyActiveSpellCleanupParity(),
+            "ALL_PAGE4_ACTIVE_SPELL_IDS must be a 1:1 bijection with ActiveSpellIdsForNode across all 100 nodes");
+
         constexpr uint16 Page4ClassSkillLineId(uint8 classId)
         {
             switch (classId)
@@ -220,6 +261,147 @@ namespace Page4Talents
         }
     }
 
+    Page4EffectStateMgr* Page4EffectStateMgr::instance()
+    {
+        static Page4EffectStateMgr instance;
+        return &instance;
+    }
+
+    bool Page4EffectStateMgr::IsRegisteredSpell(uint32 spellId)
+    {
+        return spellId != 0 && sSpellMgr->GetSpellInfo(spellId) != nullptr;
+    }
+
+    bool Page4EffectStateMgr::CheckEffectGuard(Player* player, Classes expectedClass, uint16 nodeId, uint8& outRank)
+    {
+        outRank = 0;
+        if (!sPage4TalentLedger->IsEnabled() || !player || !player->IsInWorld())
+            return false;
+
+        if (!Page4TalentLedgerMgr::ShouldApplyEffects(player))
+            return false;
+
+        if (player->getClass() != expectedClass)
+            return false;
+
+        uint8 const rank = sPage4TalentLedger->GetActiveNodeRank(player, nodeId);
+        if (rank == 0)
+            return false;
+
+        outRank = rank;
+        return true;
+    }
+
+    uint32 Page4EffectStateMgr::PassiveAuraIdForNode(Page4NodeDef const& node)
+    {
+        return node.effectSpellId;
+    }
+
+    bool Page4EffectStateMgr::HasValidShamanTankWeapons(Player const* player)
+    {
+        if (!player || player->getClass() != CLASS_SHAMAN)
+            return false;
+
+        Item* mainHand = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
+        Item* offHand  = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+        if (!mainHand || !offHand)
+            return false;
+
+        ItemTemplate const* offProto = offHand->GetTemplate();
+        if (!offProto || offProto->Class != ITEM_CLASS_ARMOR || offProto->SubClass != ITEM_SUBCLASS_ARMOR_SHIELD)
+            return false;
+
+        uint32 const tempEnchantId = mainHand->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT);
+        return IsShamanRockbiterEnchantId(tempEnchantId);
+    }
+
+    bool Page4EffectStateMgr::HasValidWarriorGladiatorWeapons(Player const* player)
+    {
+        if (!player || player->getClass() != CLASS_WARRIOR)
+            return false;
+
+        Item* mainHand = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
+        Item* offHand  = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+        if (!mainHand || !offHand)
+            return false;
+
+        ItemTemplate const* mainProto = mainHand->GetTemplate();
+        ItemTemplate const* offProto  = offHand->GetTemplate();
+        if (!mainProto || mainProto->Class != ITEM_CLASS_WEAPON)
+            return false;
+        // Enforce 1H main-hand + Shield off-hand (disallows Titan's Grip 2H + Shield)
+        if (mainProto->InventoryType == INVTYPE_2HWEAPON)
+            return false;
+        return offProto && offProto->Class == ITEM_CLASS_ARMOR && offProto->SubClass == ITEM_SUBCLASS_ARMOR_SHIELD;
+    }
+
+    bool Page4EffectStateMgr::HasValidDualWieldMeleeWeapons(Player const* player)
+    {
+        if (!player)
+            return false;
+
+        Item* mainHand = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
+        Item* offHand  = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+        if (!mainHand || !offHand)
+            return false;
+
+        ItemTemplate const* mainProto = mainHand->GetTemplate();
+        ItemTemplate const* offProto  = offHand->GetTemplate();
+        return mainProto && mainProto->Class == ITEM_CLASS_WEAPON
+            && offProto  && offProto->Class == ITEM_CLASS_WEAPON;
+    }
+
+    Page4PlayerRuntimeState& Page4EffectStateMgr::GetOrCreateState(uint32 guidLow)
+    {
+        return _states[guidLow];
+    }
+
+    Page4PlayerRuntimeState const* Page4EffectStateMgr::FindState(uint32 guidLow) const
+    {
+        auto it = _states.find(guidLow);
+        return it != _states.end() ? &it->second : nullptr;
+    }
+
+    void Page4EffectStateMgr::RefreshClassStance(Player* player)
+    {
+        if (!player)
+            return;
+
+        switch (player->getClass())
+        {
+            case CLASS_WARRIOR: RefreshWarriorGladiatorStance(player);  break;
+            case CLASS_HUNTER:  RefreshHunterBeastmasterStance(player); break;
+            case CLASS_ROGUE:   RefreshRogueBladeDancerStance(player);  break;
+            case CLASS_PRIEST:  RefreshPriestSeraphimStance(player);    break;
+            case CLASS_SHAMAN:  RefreshShamanEarthwardenStance(player); break;
+            case CLASS_WARLOCK: RefreshWarlockApotheosisStance(player); break;
+            default: break;
+        }
+    }
+
+    void Page4EffectStateMgr::MountActiveSpecEffects(Player* player)
+    {
+        if (!sPage4TalentLedger->IsEnabled() || !player || !player->IsInWorld())
+            return;
+
+        if (!Page4TalentLedgerMgr::ShouldApplyEffects(player))
+            return;
+
+        for (Page4NodeDef const& node : GetAllPage4Nodes())
+        {
+            if (node.classId != player->getClass())
+                continue;
+
+            uint8 const rank = sPage4TalentLedger->GetActiveNodeRank(player, node.nodeId);
+            if (rank == 0)
+                continue;
+
+            OnNodeLearned(player, node, rank);
+        }
+
+        RefreshClassStance(player);
+    }
+
     void Page4EffectStateMgr::RemoveSpecEffects(Player* player, uint8 /*spec*/)
     {
         if (!player)
@@ -227,12 +409,22 @@ namespace Page4Talents
 
         CleanupPlayerRuntimeState(player, Page4CleanupReason::SPEC_CHANGE);
 
-        for (uint32 auraId : Page4SpellIds::DK_PASSIVE_AURA_IDS)
-            player->RemoveAurasDueToSpell(auraId);
-        for (uint32 auraId : Page4SpellIds::MAGE_PASSIVE_AURA_IDS)
-            player->RemoveAurasDueToSpell(auraId);
-        for (uint32 auraId : Page4SpellIds::SHAMAN_PASSIVE_AURA_IDS)
-            player->RemoveAurasDueToSpell(auraId);
+        auto removePassiveSet = [player](std::array<uint32, 10> const& ids)
+        {
+            for (uint32 auraId : ids)
+                player->RemoveAurasDueToSpell(auraId);
+        };
+
+        removePassiveSet(Page4SpellIds::WARRIOR_PASSIVE_AURA_IDS);
+        removePassiveSet(Page4SpellIds::PALADIN_PASSIVE_AURA_IDS);
+        removePassiveSet(Page4SpellIds::HUNTER_PASSIVE_AURA_IDS);
+        removePassiveSet(Page4SpellIds::ROGUE_PASSIVE_AURA_IDS);
+        removePassiveSet(Page4SpellIds::PRIEST_PASSIVE_AURA_IDS);
+        removePassiveSet(Page4SpellIds::DK_PASSIVE_AURA_IDS);
+        removePassiveSet(Page4SpellIds::SHAMAN_PASSIVE_AURA_IDS);
+        removePassiveSet(Page4SpellIds::MAGE_PASSIVE_AURA_IDS);
+        removePassiveSet(Page4SpellIds::WARLOCK_PASSIVE_AURA_IDS);
+        removePassiveSet(Page4SpellIds::DRUID_PASSIVE_AURA_IDS);
 
         for (uint32 spellId : ALL_PAGE4_ACTIVE_SPELL_IDS)
         {
@@ -250,7 +442,6 @@ namespace Page4Talents
             return;
 
         uint32 const passiveAuraId = PassiveAuraIdForNode(node);
-        // Safe no-op until step2b-3 loads 83xxx into Spell.dbc.
         if (IsRegisteredSpell(passiveAuraId) && !player->HasAura(passiveAuraId))
             player->AddAura(passiveAuraId, player);
 
@@ -258,15 +449,12 @@ namespace Page4Talents
 
         for (uint32 activeSpellId : ActiveSpellIdsForNode(node.nodeId))
         {
-            // IMPORTANT: Use addSpell(..., temporary=true) instead of learnSpell(..., true),
-            // because Player::_addSpell already sends SMSG_LEARNED_SPELL once for temporary
-            // non-passive spells (Player.cpp:3300), whereas learnSpell sends a 2nd duplicate packet!
             if (activeSpellId != 0 && IsRegisteredSpell(activeSpellId) && !player->HasActiveSpell(activeSpellId))
                 player->addSpell(activeSpellId, SPEC_MASK_ALL, true, true, false);
         }
 
-        if (node.classId == CLASS_SHAMAN && node.nodeId == 701)
-            RefreshShamanEarthwardenStance(player);
+        if (node.slotIndex == 1)
+            RefreshClassStance(player);
     }
 
     void Page4EffectStateMgr::DespawnTrackedSummons(Player* owner, std::vector<ObjectGuid>& guids)
@@ -282,7 +470,6 @@ namespace Page4Talents
             if (summonGuid.IsEmpty())
                 continue;
 
-            // ObjectAccessor.h:70, Unit.h:737, TemporarySummon.h:57
             if (Creature* creature = ObjectAccessor::GetCreature(*owner, summonGuid))
             {
                 if (TempSummon* tempSummon = creature->ToTempSummon())
@@ -300,22 +487,29 @@ namespace Page4Talents
         uint32 const guidLow = player->GetGUID().GetCounter();
         auto it = _states.find(guidLow);
 
-        // Always strip active stance aura if registered, even when state entry is absent.
         if (reason == Page4CleanupReason::UNEQUIP)
         {
-            ClearShamanEarthwardenStance(player);
+            RefreshClassStance(player);
             return;
         }
 
         ClearShamanEarthwardenStance(player);
+        ClearWarriorGladiatorStance(player);
+        ClearHunterBeastmasterStance(player);
+        ClearRogueBladeDancerStance(player);
+        ClearPriestSeraphimStance(player);
+        ClearWarlockApotheosisStance(player);
         ClearMageBeacons(player);
 
         if (it != _states.end())
         {
             DespawnTrackedSummons(player, it->second.dkFrostboneSummons);
             DespawnTrackedSummons(player, it->second.shamanEarthElemSummons);
+            DespawnTrackedSummons(player, it->second.druidAncientTreantSummons);
             it->second.dkPlagueTargetIcdMs.clear();
             it->second.dkBoneBoltCastCount = 0;
+            it->second.warlockSlashCastCount = 0;
+            it->second.priestSurgeReady = false;
 
             if (reason == Page4CleanupReason::LOGOUT
                 || reason == Page4CleanupReason::SPEC_CHANGE
@@ -324,14 +518,39 @@ namespace Page4Talents
                 it->second.dkRpCapTracker.Reset();
                 it->second.shamanManaCapTracker.Reset();
                 it->second.shamanSelfHealCapTracker.Reset();
+                it->second.rogueSelfHealCapTracker.Reset();
+                it->second.warlockManaCapTracker.Reset();
+                it->second.warlockSelfHealCapTracker.Reset();
             }
         }
 
-        // Remove temporary active forms / self-shield buffs when registered
-        player->RemoveAurasDueToSpell(Page4SpellIds::DK_LICH_FORM);
-        player->RemoveAurasDueToSpell(Page4SpellIds::SHAMAN_TITAN_ROCK);
-        player->RemoveAurasDueToSpell(Page4SpellIds::SHAMAN_SELF_EARTH_SHIELD);
+        // Remove temporary active forms / self-shield buffs across all 10 classes
+        constexpr std::array<uint32, 20> TEMP_FORM_AND_SHIELD_AURAS = {
+            Page4SpellIds::DK_LICH_FORM,
+            Page4SpellIds::SHAMAN_TITAN_ROCK,
+            Page4SpellIds::SHAMAN_SELF_EARTH_SHIELD,
+            Page4SpellIds::WARRIOR_SPARTAN_BATTLE_CRY,
+            Page4SpellIds::WARRIOR_GLADIATOR_BANNER,
+            Page4SpellIds::WARRIOR_GLADIATOR_ONSLAUGHT,
+            Page4SpellIds::PALADIN_INQUISITOR_FORM,
+            Page4SpellIds::PALADIN_AEGIS_OF_LIGHT,
+            Page4SpellIds::HUNTER_MOKNATHAL_ROAR,
+            Page4SpellIds::HUNTER_BEAST_SYNERGY,
+            Page4SpellIds::HUNTER_WILD_WARD,
+            Page4SpellIds::ROGUE_BLADE_CURTAIN_WARD,
+            Page4SpellIds::ROGUE_PHANTOM_MIRAGE,
+            Page4SpellIds::ROGUE_CRIMSON_DOMAIN,
+            Page4SpellIds::ROGUE_SHADOW_STAGGER,
+            Page4SpellIds::PRIEST_SIX_WINGED_FORM,
+            Page4SpellIds::PRIEST_FEATHERLIGHT_WARD,
+            Page4SpellIds::WARLOCK_FEL_SOUL_WARD,
+            Page4SpellIds::WARLOCK_ABYSSAL_BULWARK,
+            Page4SpellIds::DRUID_AVATAR_NORDRASSIL
+        };
+        for (uint32 auraId : TEMP_FORM_AND_SHIELD_AURAS)
+            player->RemoveAurasDueToSpell(auraId);
 
+        // If player just died, non-equipment permanent stances (Priest / Warlock) re-evaluate on next action/login
         if (reason == Page4CleanupReason::LOGOUT)
         {
             _pendingRockbiterRecheckGuids.erase(guidLow);
@@ -342,19 +561,12 @@ namespace Page4Talents
 
     void Page4EffectStateMgr::OnPlayerEquip(Player* player, Item* /*item*/)
     {
-        if (!player || player->getClass() != CLASS_SHAMAN)
-            return;
-
-        RefreshShamanEarthwardenStance(player);
+        RefreshClassStance(player);
     }
 
     void Page4EffectStateMgr::OnPlayerUnequip(Player* player, Item* /*item*/)
     {
-        if (!player || player->getClass() != CLASS_SHAMAN)
-            return;
-
-        // Re-evaluate immediately; clears stance if main-hand, shield, or Rockbiter is missing.
-        RefreshShamanEarthwardenStance(player);
+        RefreshClassStance(player);
     }
 
     void Page4EffectStateMgr::RefreshShamanEarthwardenStance(Player* player)
@@ -398,6 +610,199 @@ namespace Page4Talents
         player->RemoveAurasDueToSpell(Page4SpellIds::SHAMAN_EARTHWARDEN_STANCE);
     }
 
+    void Page4EffectStateMgr::RefreshWarriorGladiatorStance(Player* player)
+    {
+        if (!player)
+            return;
+
+        uint8 rank = 0;
+        bool const shouldBeActive = CheckEffectGuard(player, CLASS_WARRIOR, 101, rank)
+            && HasValidWarriorGladiatorWeapons(player);
+        if (!shouldBeActive)
+        {
+            ClearWarriorGladiatorStance(player);
+            return;
+        }
+
+        GetOrCreateState(player->GetGUID().GetCounter()).warriorStanceActive = true;
+        if (IsRegisteredSpell(Page4SpellIds::WARRIOR_GLADIATOR_STANCE)
+            && !player->HasAura(Page4SpellIds::WARRIOR_GLADIATOR_STANCE))
+        {
+            player->AddAura(Page4SpellIds::WARRIOR_GLADIATOR_STANCE, player);
+        }
+    }
+
+    void Page4EffectStateMgr::ClearWarriorGladiatorStance(Player* player)
+    {
+        if (!player)
+            return;
+
+        auto it = _states.find(player->GetGUID().GetCounter());
+        if (it != _states.end())
+            it->second.warriorStanceActive = false;
+        player->RemoveAurasDueToSpell(Page4SpellIds::WARRIOR_GLADIATOR_STANCE);
+    }
+
+    void Page4EffectStateMgr::RefreshHunterBeastmasterStance(Player* player)
+    {
+        if (!player)
+            return;
+
+        uint8 rank = 0;
+        bool const shouldBeActive = CheckEffectGuard(player, CLASS_HUNTER, 301, rank)
+            && HasValidDualWieldMeleeWeapons(player);
+        if (!shouldBeActive)
+        {
+            ClearHunterBeastmasterStance(player);
+            return;
+        }
+
+        GetOrCreateState(player->GetGUID().GetCounter()).hunterStanceActive = true;
+        if (IsRegisteredSpell(Page4SpellIds::HUNTER_BEASTMASTER_STANCE)
+            && !player->HasAura(Page4SpellIds::HUNTER_BEASTMASTER_STANCE))
+        {
+            player->AddAura(Page4SpellIds::HUNTER_BEASTMASTER_STANCE, player);
+        }
+    }
+
+    void Page4EffectStateMgr::ClearHunterBeastmasterStance(Player* player)
+    {
+        if (!player)
+            return;
+
+        auto it = _states.find(player->GetGUID().GetCounter());
+        if (it != _states.end())
+            it->second.hunterStanceActive = false;
+        player->RemoveAurasDueToSpell(Page4SpellIds::HUNTER_BEASTMASTER_STANCE);
+    }
+
+    void Page4EffectStateMgr::RefreshRogueBladeDancerStance(Player* player)
+    {
+        if (!player)
+            return;
+
+        uint8 rank = 0;
+        bool const shouldBeActive = CheckEffectGuard(player, CLASS_ROGUE, 401, rank)
+            && HasValidDualWieldMeleeWeapons(player);
+        if (!shouldBeActive)
+        {
+            ClearRogueBladeDancerStance(player);
+            return;
+        }
+
+        GetOrCreateState(player->GetGUID().GetCounter()).rogueStanceActive = true;
+        if (IsRegisteredSpell(Page4SpellIds::ROGUE_BLADEDANCER_STANCE)
+            && !player->HasAura(Page4SpellIds::ROGUE_BLADEDANCER_STANCE))
+        {
+            player->AddAura(Page4SpellIds::ROGUE_BLADEDANCER_STANCE, player);
+        }
+    }
+
+    void Page4EffectStateMgr::ClearRogueBladeDancerStance(Player* player)
+    {
+        if (!player)
+            return;
+
+        auto it = _states.find(player->GetGUID().GetCounter());
+        if (it != _states.end())
+            it->second.rogueStanceActive = false;
+        player->RemoveAurasDueToSpell(Page4SpellIds::ROGUE_BLADEDANCER_STANCE);
+    }
+
+    void Page4EffectStateMgr::RefreshPriestSeraphimStance(Player* player)
+    {
+        if (!player)
+            return;
+
+        uint8 rank = 0;
+        if (!CheckEffectGuard(player, CLASS_PRIEST, 501, rank))
+        {
+            ClearPriestSeraphimStance(player);
+            return;
+        }
+
+        // Strict mutual exclusion with Shadowform (15473)
+        player->RemoveAurasDueToSpell(PRIEST_SHADOWFORM_SPELL_ID);
+        if (IsRegisteredSpell(Page4SpellIds::PRIEST_SERAPHIM_RADIANCE)
+            && !player->HasAura(Page4SpellIds::PRIEST_SERAPHIM_RADIANCE))
+        {
+            player->AddAura(Page4SpellIds::PRIEST_SERAPHIM_RADIANCE, player);
+        }
+    }
+
+    void Page4EffectStateMgr::ClearPriestSeraphimStance(Player* player)
+    {
+        if (!player)
+            return;
+        player->RemoveAurasDueToSpell(Page4SpellIds::PRIEST_SERAPHIM_RADIANCE);
+    }
+
+    void Page4EffectStateMgr::RefreshWarlockApotheosisStance(Player* player)
+    {
+        if (!player)
+            return;
+
+        uint8 rank = 0;
+        if (!CheckEffectGuard(player, CLASS_WARLOCK, 901, rank))
+        {
+            ClearWarlockApotheosisStance(player);
+            return;
+        }
+
+        GetOrCreateState(player->GetGUID().GetCounter()).warlockStanceActive = true;
+        if (IsRegisteredSpell(Page4SpellIds::WARLOCK_DARK_APOTHEOSIS)
+            && !player->HasAura(Page4SpellIds::WARLOCK_DARK_APOTHEOSIS))
+        {
+            player->AddAura(Page4SpellIds::WARLOCK_DARK_APOTHEOSIS, player);
+        }
+    }
+
+    void Page4EffectStateMgr::ClearWarlockApotheosisStance(Player* player)
+    {
+        if (!player)
+            return;
+
+        auto it = _states.find(player->GetGUID().GetCounter());
+        if (it != _states.end())
+            it->second.warlockStanceActive = false;
+        player->RemoveAurasDueToSpell(Page4SpellIds::WARLOCK_DARK_APOTHEOSIS);
+    }
+
+    bool Page4EffectStateMgr::IsShamanStanceActive(uint32 guidLow) const
+    {
+        if (Page4PlayerRuntimeState const* state = FindState(guidLow))
+            return state->shamanStanceActive;
+        return false;
+    }
+
+    bool Page4EffectStateMgr::IsWarriorStanceActive(uint32 guidLow) const
+    {
+        if (Page4PlayerRuntimeState const* state = FindState(guidLow))
+            return state->warriorStanceActive;
+        return false;
+    }
+
+    bool Page4EffectStateMgr::IsHunterStanceActive(uint32 guidLow) const
+    {
+        if (Page4PlayerRuntimeState const* state = FindState(guidLow))
+            return state->hunterStanceActive;
+        return false;
+    }
+
+    bool Page4EffectStateMgr::IsRogueStanceActive(uint32 guidLow) const
+    {
+        if (Page4PlayerRuntimeState const* state = FindState(guidLow))
+            return state->rogueStanceActive;
+        return false;
+    }
+
+    bool Page4EffectStateMgr::IsWarlockStanceActive(uint32 guidLow) const
+    {
+        if (Page4PlayerRuntimeState const* state = FindState(guidLow))
+            return state->warlockStanceActive;
+        return false;
+    }
+
     void Page4EffectStateMgr::SetStancePollIntervalMs(uint32 intervalMs)
     {
         _stancePollIntervalMs = intervalMs > 0
@@ -418,9 +823,6 @@ namespace Page4Talents
 
     void Page4EffectStateMgr::OnWorldUpdate(uint32 diff)
     {
-        // Driven by WorldScript::OnUpdate (WorldScript.h:35,69; World.cpp:1358).
-        // Looks up ONLY tracked stance-active Shaman GUIDs via ObjectAccessor::FindPlayerByLowGUID
-        // (ObjectAccessor.h:79); never scans the whole server and never registers PLAYERHOOK_ON_UPDATE.
         if (!sPage4TalentLedger->IsEnabled())
         {
             _stancePollAccumMs = 0;
@@ -429,8 +831,6 @@ namespace Page4Talents
             return;
         }
 
-        // Drain one-shot rechecks queued by in-place Rockbiter casts (OnPlayerSpellCast at Spell.cpp:4030
-        // fires before SpellEffects.cpp:3140 applies the temporary weapon enchantment).
         if (!_pendingRockbiterRecheckGuids.empty())
         {
             std::unordered_set<uint32> pending;
@@ -445,7 +845,6 @@ namespace Page4Talents
             }
         }
 
-        // Zero-overhead fast path when no Shaman has Earthwarden Stance active.
         if (_activeShamanStanceGuids.empty())
         {
             _stancePollAccumMs = 0;
@@ -468,8 +867,6 @@ namespace Page4Talents
             ? static_cast<std::size_t>(_stancePollMaxPerTick)
             : static_cast<std::size_t>(PAGE4_DEFAULT_SHAMAN_STANCE_POLL_MAX_PER_TICK);
 
-        // Cap per-tick scans to maxPerTick and rotate via GUID cursor so excess active
-        // Shamans carry over to subsequent ticks with zero drops and zero tail starvation.
         std::size_t const batchLimit = std::min(maxPerTick, _activeShamanStanceGuids.size());
         std::vector<uint32> batchGuids;
         batchGuids.reserve(batchLimit);
@@ -497,20 +894,11 @@ namespace Page4Talents
                 continue;
             }
 
-            // Reuses HasValidShamanTankWeapons -> IsShamanRockbiterEnchantId (exact 8 EnchantIDs);
-            // expired temp enchant or weapon/shield change immediately clears the stance.
             RefreshShamanEarthwardenStance(player);
         }
 
         if (_activeShamanStanceGuids.empty())
             _stancePollCursorGuid = 0;
-    }
-
-    bool Page4EffectStateMgr::IsShamanStanceActive(uint32 guidLow) const
-    {
-        if (Page4PlayerRuntimeState const* state = FindState(guidLow))
-            return state->shamanStanceActive;
-        return false;
     }
 
     void Page4EffectStateMgr::RegisterMageBeacon(Player* mage, ObjectGuid targetGuid)
@@ -523,7 +911,6 @@ namespace Page4Talents
         if (std::find(beacons.begin(), beacons.end(), targetGuid) != beacons.end())
             return;
 
-        // Enforce max 2 active beacons (MageTimeweaver::BEACON_MAX_TARGETS).
         while (beacons.size() >= MageTimeweaver::BEACON_MAX_TARGETS)
             beacons.erase(beacons.begin());
 
@@ -553,7 +940,7 @@ namespace Page4Talents
         auto& beacons = it->second.mageBeacons;
         for (auto guidIt = beacons.begin(); guidIt != beacons.end(); )
         {
-            Player* target = ObjectAccessor::FindPlayer(*guidIt); // ObjectAccessor.h:78
+            Player* target = ObjectAccessor::FindPlayer(*guidIt);
             bool const valid = target && target->IsInWorld() && target->IsAlive()
                 && target->FindMap() == mage->FindMap();
             if (!valid)
@@ -562,7 +949,6 @@ namespace Page4Talents
                 continue;
             }
 
-            // When 83121 is registered in DBC, require the beacon aura to still be present.
             if (IsRegisteredSpell(Page4SpellIds::MAGE_TIME_BEACON)
                 && !target->HasAura(Page4SpellIds::MAGE_TIME_BEACON, mage->GetGUID()))
             {
@@ -609,6 +995,13 @@ namespace Page4Talents
         GetOrCreateState(shaman->GetGUID().GetCounter()).shamanEarthElemSummons.push_back(summonGuid);
     }
 
+    void Page4EffectStateMgr::RegisterAncientTreantSummon(Player* druid, ObjectGuid summonGuid)
+    {
+        if (!druid || summonGuid.IsEmpty())
+            return;
+        GetOrCreateState(druid->GetGUID().GetCounter()).druidAncientTreantSummons.push_back(summonGuid);
+    }
+
     Creature* Page4EffectStateMgr::FindActiveSpiritEarthElem(Player* shaman)
     {
         if (!shaman || !shaman->IsInWorld())
@@ -637,47 +1030,408 @@ namespace Page4Talents
         return nullptr;
     }
 
+    std::size_t Page4EffectStateMgr::CountLiveAncientTreants(Player* druid)
+    {
+        if (!druid || !druid->IsInWorld())
+            return 0;
+
+        auto it = _states.find(druid->GetGUID().GetCounter());
+        if (it == _states.end())
+            return 0;
+
+        auto& guids = it->second.druidAncientTreantSummons;
+        for (auto git = guids.begin(); git != guids.end(); )
+        {
+            Creature* treant = !git->IsEmpty() ? ObjectAccessor::GetCreature(*druid, *git) : nullptr;
+            if (!treant || !treant->IsInWorld() || !treant->IsAlive() || treant->FindMap() != druid->FindMap())
+                git = guids.erase(git);
+            else
+                ++git;
+        }
+        return guids.size();
+    }
+
+    void Page4EffectStateMgr::TrimAncientTreantsToCap(Player* druid, std::size_t keepCount)
+    {
+        if (!druid)
+            return;
+
+        CountLiveAncientTreants(druid);
+        auto it = _states.find(druid->GetGUID().GetCounter());
+        if (it == _states.end())
+            return;
+
+        auto& guids = it->second.druidAncientTreantSummons;
+        while (guids.size() > keepCount)
+        {
+            ObjectGuid oldest = guids.front();
+            guids.erase(guids.begin());
+            if (Creature* treant = ObjectAccessor::GetCreature(*druid, oldest))
+            {
+                if (TempSummon* ts = treant->ToTempSummon())
+                    ts->UnSummon();
+            }
+        }
+    }
+
     void Page4EffectStateMgr::OnPlayerSpellCast(Player* player, Spell* spell)
     {
         if (!player || !spell || !spell->GetSpellInfo())
             return;
 
-        if (player->getClass() != CLASS_SHAMAN)
+        if (!Page4TalentLedgerMgr::ShouldApplyEffects(player))
             return;
+
+        // Re-ensure non-equipment permanent stances (e.g. after resurrection)
+        if (player->getClass() == CLASS_PRIEST || player->getClass() == CLASS_WARLOCK)
+            RefreshClassStance(player);
 
         uint32 const spellId = spell->GetSpellInfo()->Id;
+        uint32 const guidLow = player->GetGUID().GetCounter();
+        uint32 const nowMs   = getMSTime();
 
-        // In-place Rockbiter Weapon cast: OnPlayerSpellCast (Spell.cpp:4030) runs BEFORE
-        // EffectEnchantItemTmp (SpellEffects.cpp:3140) applies TEMP_ENCHANTMENT_SLOT, so queue
-        // a one-shot recheck drained on the next WorldScript::OnUpdate tick.
-        if (ContainsSpellIdBinary(SHAMAN_ROCKBITER_WEAPON_SPELL_IDS, spellId))
+        switch (player->getClass())
         {
-            uint8 rank = 0;
-            if (CheckEffectGuard(player, CLASS_SHAMAN, 701, rank))
-                _pendingRockbiterRecheckGuids.insert(player->GetGUID().GetCounter());
-            return;
-        }
+            case CLASS_SHAMAN:
+            {
+                if (ContainsSpellIdBinary(SHAMAN_ROCKBITER_WEAPON_SPELL_IDS, spellId))
+                {
+                    uint8 rank = 0;
+                    if (CheckEffectGuard(player, CLASS_SHAMAN, 701, rank))
+                        _pendingRockbiterRecheckGuids.insert(guidLow);
+                    return;
+                }
+                if (ContainsSpellIdBinary(SHAMAN_STONECLAW_TOTEM_SPELL_IDS, spellId))
+                {
+                    uint8 rank = 0;
+                    if (!CheckEffectGuard(player, CLASS_SHAMAN, 706, rank))
+                        return;
+                    if (IsRegisteredSpell(Page4SpellIds::SHAMAN_STONECLAW_BULWARK))
+                    {
+                        double const ap = std::max(0.0f, player->GetTotalAttackPowerValue(BASE_ATTACK));
+                        double const coeff = rank <= ShamanEarthwarden::STONECLAW_BULWARK_AP_COEFF.size()
+                            ? ShamanEarthwarden::STONECLAW_BULWARK_AP_COEFF[rank - 1]
+                            : ShamanEarthwarden::STONECLAW_BULWARK_AP_COEFF[0];
+                        double const capPct = ((player->FindMap() && player->FindMap()->IsBattlegroundOrArena()) || player->IsPvP())
+                            ? ShamanEarthwarden::STONECLAW_BULWARK_MAX_HP_PCT_PVP
+                            : ShamanEarthwarden::STONECLAW_BULWARK_MAX_HP_PCT_PVE;
+                        int32 const absorb = static_cast<int32>(std::lround(std::min(
+                            ap * coeff,
+                            static_cast<double>(player->GetMaxHealth()) * capPct)));
+                        if (absorb > 0)
+                        {
+                            CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                            args.AddSpellBP0(absorb);
+                            player->CastSpell(player, Page4SpellIds::SHAMAN_STONECLAW_BULWARK, args);
+                        }
+                    }
+                    return;
+                }
+                break;
+            }
 
-        // Exact-ID Shaman linkages ONLY (step2/03-shaman-whitelist-expanded.md).
-        // 38115 (Stoneskin misc) and 55277 (Stoneclaw misc) are permanently excluded (已排除定版 #956).
-        if (ContainsSpellIdBinary(SHAMAN_STONECLAW_TOTEM_SPELL_IDS, spellId))
-        {
-            uint8 rank = 0;
-            if (!CheckEffectGuard(player, CLASS_SHAMAN, 706, rank))
-                return;
-            if (IsRegisteredSpell(Page4SpellIds::SHAMAN_STONECLAW_BULWARK))
-                player->CastSpell(player, Page4SpellIds::SHAMAN_STONECLAW_BULWARK, true);
-            return;
-        }
+            case CLASS_WARRIOR:
+            {
+                if (!IsWarriorStanceActive(guidLow))
+                    return;
 
-        if (ContainsSpellIdBinary(SHAMAN_STONESKIN_TOTEM_SPELL_IDS, spellId))
-        {
-            uint8 rank = 0;
-            if (!CheckEffectGuard(player, CLASS_SHAMAN, 702, rank))
-                return;
-            // 待确认: 大地系图腾在场检测与物理减伤叠加 (并入 GetRuntimeCoefficients().shamanNonArmorDrCap)
-            // 须在 step2b-3 DBC 入库与 Aura/图腾事件定版后实装。
-            return;
+                // Node 102: Heavy Shield Mastery Rage refund on Shield Slam / Devastate
+                if (ContainsSpellIdBinary(WARRIOR_SHIELD_SLAM_SPELL_IDS, spellId)
+                    || ContainsSpellIdBinary(WARRIOR_DEVASTATE_SPELL_IDS, spellId))
+                {
+                    uint8 r102 = 0;
+                    if (CheckEffectGuard(player, CLASS_WARRIOR, 102, r102)
+                        && r102 <= WarriorGladiator::MASTERY_RAGE_REFUND_INTERNAL.size())
+                    {
+                        player->ModifyPower(POWER_RAGE, WarriorGladiator::MASTERY_RAGE_REFUND_INTERNAL[r102 - 1]);
+                    }
+                }
+
+                // Node 103: Ironblood Footwork on Thunder Clap -> grant Gladiator Onslaught
+                if (ContainsSpellIdBinary(WARRIOR_THUNDER_CLAP_SPELL_IDS, spellId))
+                {
+                    uint8 r103 = 0;
+                    if (CheckEffectGuard(player, CLASS_WARRIOR, 103, r103)
+                        && IsRegisteredSpell(Page4SpellIds::WARRIOR_GLADIATOR_ONSLAUGHT))
+                    {
+                        player->CastSpell(player, Page4SpellIds::WARRIOR_GLADIATOR_ONSLAUGHT, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                    }
+                }
+
+                // Node 104: Relentless Shield Combo on Devastate / Revenge -> reset Shield Slam CD + 5 Rage (6s ICD)
+                if (ContainsSpellIdBinary(WARRIOR_DEVASTATE_SPELL_IDS, spellId)
+                    || ContainsSpellIdBinary(WARRIOR_REVENGE_SPELL_IDS, spellId))
+                {
+                    uint8 r104 = 0;
+                    if (CheckEffectGuard(player, CLASS_WARRIOR, 104, r104)
+                        && r104 <= WarriorGladiator::COMBO_RESET_CHANCE.size())
+                    {
+                        Page4PlayerRuntimeState& st = GetOrCreateState(guidLow);
+                        if (getMSTimeDiff(st.warriorComboResetLastMs, nowMs) >= WarriorGladiator::COMBO_RESET_ICD_MS
+                            && roll_chance_f(static_cast<float>(WarriorGladiator::COMBO_RESET_CHANCE[r104 - 1] * 100.0)))
+                        {
+                            st.warriorComboResetLastMs = nowMs;
+                            for (uint32 ssId : WARRIOR_SHIELD_SLAM_SPELL_IDS)
+                                player->GetSpellHistory()->ResetCooldown(ssId, true);
+                            player->ModifyPower(POWER_RAGE, WarriorGladiator::COMBO_RESET_RAGE_GAIN_INTERNAL);
+                        }
+                    }
+                }
+                break;
+            }
+
+            case CLASS_PALADIN:
+            {
+                // Node 201 + 204: Judgement far mana restore + Exorcism cooldown reset
+                if (ContainsSpellIdBinary(PALADIN_JUDGEMENT_SPELL_IDS, spellId))
+                {
+                    uint8 r201 = 0;
+                    if (CheckEffectGuard(player, CLASS_PALADIN, 201, r201))
+                    {
+                        uint32 const maxMana = player->GetMaxPower(POWER_MANA);
+                        if (maxMana > 0)
+                            player->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(maxMana * PaladinInquisition::JUDGEMENT_FAR_MANA_PCT)));
+                    }
+
+                    uint8 r204 = 0;
+                    if (CheckEffectGuard(player, CLASS_PALADIN, 204, r204)
+                        && r204 <= PaladinInquisition::DISTANT_JUDICATOR_EXO_RESET_CHANCE.size()
+                        && roll_chance_f(static_cast<float>(PaladinInquisition::DISTANT_JUDICATOR_EXO_RESET_CHANCE[r204 - 1] * 100.0)))
+                    {
+                        for (uint32 exoId : PALADIN_EXORCISM_SPELL_IDS)
+                            player->GetSpellHistory()->ResetCooldown(exoId, true);
+                    }
+                }
+
+                // Node 208: Aegis of Conviction on Sacred Shield
+                if (spellId == PALADIN_SACRED_SHIELD_SPELL_ID)
+                {
+                    uint8 r208 = 0;
+                    if (CheckEffectGuard(player, CLASS_PALADIN, 208, r208)
+                        && r208 <= PaladinInquisition::AEGIS_SHIELD_SP_COEFF.size()
+                        && IsRegisteredSpell(Page4SpellIds::PALADIN_AEGIS_OF_LIGHT))
+                    {
+                        Page4PlayerRuntimeState& st = GetOrCreateState(guidLow);
+                        if (getMSTimeDiff(st.paladinAegisLastMs, nowMs) >= PaladinInquisition::AEGIS_ICD_MS)
+                        {
+                            st.paladinAegisLastMs = nowMs;
+                            double const sp = GetPaladinEffectiveHolySpellPower(player);
+                            int32 const absorb = static_cast<int32>(std::lround(std::min(
+                                sp * PaladinInquisition::AEGIS_SHIELD_SP_COEFF[r208 - 1],
+                                static_cast<double>(player->GetMaxHealth()) * PaladinInquisition::AEGIS_SHIELD_MAX_HP_CAP)));
+                            if (absorb > 0)
+                            {
+                                CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                                args.AddSpellBP0(absorb);
+                                player->CastSpell(player, Page4SpellIds::PALADIN_AEGIS_OF_LIGHT, args);
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+
+            case CLASS_HUNTER:
+            {
+                if (!IsHunterStanceActive(guidLow))
+                    return;
+
+                // Node 305: Pack Echo on Raptor Strike / Mongoose Bite -> reset Kill Command & restore Pet Focus
+                if (ContainsSpellIdBinary(HUNTER_RAPTOR_STRIKE_SPELL_IDS, spellId)
+                    || ContainsSpellIdBinary(HUNTER_MONGOOSE_BITE_SPELL_IDS, spellId))
+                {
+                    uint8 r305 = 0;
+                    if (CheckEffectGuard(player, CLASS_HUNTER, 305, r305)
+                        && r305 <= HunterBeastmaster::PACK_ECHO_RESET_CHANCE.size())
+                    {
+                        Page4PlayerRuntimeState& st = GetOrCreateState(guidLow);
+                        if (getMSTimeDiff(st.hunterPackEchoLastMs, nowMs) >= HunterBeastmaster::PACK_ECHO_ICD_MS
+                            && roll_chance_f(static_cast<float>(HunterBeastmaster::PACK_ECHO_RESET_CHANCE[r305 - 1] * 100.0)))
+                        {
+                            st.hunterPackEchoLastMs = nowMs;
+                            player->GetSpellHistory()->ResetCooldown(HUNTER_KILL_COMMAND_SPELL_ID, true);
+                            player->GetSpellHistory()->ModifyCooldown(Page4SpellIds::HUNTER_FLANKING_STRIKE, -1500);
+                            if (Pet* pet = player->GetPet())
+                                pet->ModifyPower(POWER_FOCUS, 15);
+                        }
+                    }
+                }
+
+                // Node 308: Hunter's Counterstrike on Deterrence -> Wild Ward absorb shield + CD reduction
+                if (spellId == HUNTER_DETERRENCE_SPELL_ID)
+                {
+                    uint8 r308 = 0;
+                    if (CheckEffectGuard(player, CLASS_HUNTER, 308, r308)
+                        && r308 <= HunterBeastmaster::COUNTERSTRIKE_SHIELD_MAX_HP_PCT.size()
+                        && IsRegisteredSpell(Page4SpellIds::HUNTER_WILD_WARD))
+                    {
+                        int32 const absorb = static_cast<int32>(std::lround(
+                            static_cast<double>(player->GetMaxHealth()) * HunterBeastmaster::COUNTERSTRIKE_SHIELD_MAX_HP_PCT[r308 - 1]));
+                        if (absorb > 0)
+                        {
+                            CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                            args.AddSpellBP0(absorb);
+                            player->CastSpell(player, Page4SpellIds::HUNTER_WILD_WARD, args);
+                        }
+                    }
+                }
+                break;
+            }
+
+            case CLASS_ROGUE:
+            {
+                if (!IsRogueStanceActive(guidLow))
+                    return;
+
+                // Node 404: Whirling Razor Threat on Fan of Knives -> refund Energy & trigger 83626 Razor Tempest
+                if (spellId == ROGUE_FAN_OF_KNIVES_SPELL_ID)
+                {
+                    uint8 r404 = 0;
+                    if (CheckEffectGuard(player, CLASS_ROGUE, 404, r404)
+                        && r404 <= RogueBladeDancer::WHIRLING_FOK_ENERGY_REFUND.size())
+                    {
+                        player->ModifyPower(POWER_ENERGY, RogueBladeDancer::WHIRLING_FOK_ENERGY_REFUND[r404 - 1]);
+                        if (IsRegisteredSpell(Page4SpellIds::ROGUE_RAZOR_TEMPEST))
+                            player->CastSpell(player, Page4SpellIds::ROGUE_RAZOR_TEMPEST, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                    }
+                }
+
+                // Node 405: Blade Curtain Ward micro-shield on Finishing Moves
+                if (ContainsSpellIdBinary(ROGUE_FINISHER_SPELL_IDS, spellId))
+                {
+                    uint8 r405 = 0;
+                    if (CheckEffectGuard(player, CLASS_ROGUE, 405, r405)
+                        && IsRegisteredSpell(Page4SpellIds::ROGUE_BLADE_CURTAIN_WARD))
+                    {
+                        player->CastSpell(player, Page4SpellIds::ROGUE_BLADE_CURTAIN_WARD, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                    }
+                }
+
+                // Node 406: Shadow-Step Stagger on Feint -> grant 83627 DR buff & add threat on victim
+                if (ContainsSpellIdBinary(ROGUE_FEINT_SPELL_IDS, spellId))
+                {
+                    uint8 r406 = 0;
+                    if (CheckEffectGuard(player, CLASS_ROGUE, 406, r406)
+                        && IsRegisteredSpell(Page4SpellIds::ROGUE_SHADOW_STAGGER))
+                    {
+                        player->CastSpell(player, Page4SpellIds::ROGUE_SHADOW_STAGGER, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                        if (Unit* victim = player->GetVictim())
+                            victim->AddThreat(player, 1800.0f, SPELL_SCHOOL_MASK_NORMAL, spell->GetSpellInfo());
+                    }
+                }
+
+                // Node 407: Blood-Drinking Dance self-heal on Combo Builders (3s ICD, 45% MaxHP/min cap)
+                if (ContainsSpellIdBinary(ROGUE_COMBO_BUILDER_SPELL_IDS, spellId))
+                {
+                    uint8 r407 = 0;
+                    if (CheckEffectGuard(player, CLASS_ROGUE, 407, r407)
+                        && r407 <= RogueBladeDancer::BLOOD_DANCE_HEAL_PCT.size())
+                    {
+                        Page4PlayerRuntimeState& st = GetOrCreateState(guidLow);
+                        if (getMSTimeDiff(st.rogueBloodDanceLastMs, nowMs) >= RogueBladeDancer::BLOOD_DANCE_ICD_MS)
+                        {
+                            uint32 const maxHp = player->GetMaxHealth();
+                            if (maxHp > 0)
+                            {
+                                bool const isPvp = (player->FindMap() && player->FindMap()->IsBattlegroundOrArena()) || player->IsPvP();
+                                double req = static_cast<double>(maxHp) * RogueBladeDancer::BLOOD_DANCE_HEAL_PCT[r407 - 1] * (isPvp ? 0.75 : 1.0);
+                                double const allowed = st.rogueSelfHealCapTracker.TryConsume(nowMs, req, static_cast<double>(maxHp) * RogueBladeDancer::SELFHEAL_CAP_60S_PCT);
+                                if (allowed >= 1.0)
+                                {
+                                    st.rogueBloodDanceLastMs = nowMs;
+                                    player->ModifyHealth(static_cast<int32>(std::lround(allowed)));
+                                }
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+
+            case CLASS_PRIEST:
+            {
+                uint8 r501 = 0;
+                if (!CheckEffectGuard(player, CLASS_PRIEST, 501, r501))
+                    return;
+
+                if (spellId == PRIEST_SHADOWFORM_SPELL_ID)
+                {
+                    player->RemoveAurasDueToSpell(PRIEST_SHADOWFORM_SPELL_ID);
+                    return;
+                }
+
+                // Node 503: Featherlight Aegis on PW:Shield
+                if (ContainsSpellIdBinary(PRIEST_PW_SHIELD_SPELL_IDS, spellId))
+                {
+                    uint8 r503 = 0;
+                    if (CheckEffectGuard(player, CLASS_PRIEST, 503, r503)
+                        && r503 <= PriestSeraphim::FEATHER_SHIELD_SP_COEFF.size()
+                        && IsRegisteredSpell(Page4SpellIds::PRIEST_FEATHERLIGHT_WARD))
+                    {
+                        Page4PlayerRuntimeState& st = GetOrCreateState(guidLow);
+                        if (getMSTimeDiff(st.priestFeatherLastMs, nowMs) >= PriestSeraphim::FEATHER_ICD_MS)
+                        {
+                            st.priestFeatherLastMs = nowMs;
+                            int32 const absorb = static_cast<int32>(std::lround(
+                                GetPriestEffectiveHolySpellPower(player) * PriestSeraphim::FEATHER_SHIELD_SP_COEFF[r503 - 1]));
+                            if (absorb > 0)
+                            {
+                                CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                                args.AddSpellBP0(absorb);
+                                player->CastSpell(player, Page4SpellIds::PRIEST_FEATHERLIGHT_WARD, args);
+                            }
+                        }
+                    }
+                }
+
+                // Node 505: Inquisitorial Penance resets Seraphic Spear CD
+                if (ContainsSpellIdBinary(PRIEST_PENANCE_DMG_SPELL_IDS, spellId))
+                {
+                    uint8 r505 = 0;
+                    if (CheckEffectGuard(player, CLASS_PRIEST, 505, r505)
+                        && r505 <= PriestSeraphim::PENANCE_RESET_SPEAR_CHANCE.size()
+                        && roll_chance_f(static_cast<float>(PriestSeraphim::PENANCE_RESET_SPEAR_CHANCE[r505 - 1] * 100.0)))
+                    {
+                        player->GetSpellHistory()->ResetCooldown(Page4SpellIds::PRIEST_SERAPHIC_SPEAR, true);
+                    }
+                }
+                break;
+            }
+
+            case CLASS_WARLOCK:
+            {
+                if (!IsWarlockStanceActive(guidLow))
+                    return;
+
+                // Node 906: Shadow Ward reduces Fel Soul Ward CD by 3s
+                if (ContainsSpellIdBinary(WARLOCK_SHADOW_WARD_SPELL_IDS, spellId))
+                {
+                    uint8 r906 = 0;
+                    if (CheckEffectGuard(player, CLASS_WARLOCK, 906, r906))
+                        player->GetSpellHistory()->ModifyCooldown(Page4SpellIds::WARLOCK_FEL_SOUL_WARD, -3000);
+                }
+                break;
+            }
+
+            case CLASS_DRUID:
+            {
+                // Node 1102: Overgrown Roots — Wrath cast reduces Call Ancient Grove cooldown by 0.5/1.0/1.5s
+                if (ContainsSpellIdBinary(DRUID_WRATH_SPELL_IDS, spellId))
+                {
+                    uint8 r1102 = 0;
+                    if (CheckEffectGuard(player, CLASS_DRUID, 1102, r1102)
+                        && r1102 <= DruidGrovekeeper::ROOTS_CD_REDUCE_MS.size())
+                    {
+                        player->GetSpellHistory()->ModifyCooldown(
+                            Page4SpellIds::DRUID_CALL_ANCIENT_GROVE,
+                            -DruidGrovekeeper::ROOTS_CD_REDUCE_MS[r1102 - 1]);
+                    }
+                }
+                break;
+            }
+
+            default:
+                break;
         }
     }
 
@@ -690,19 +1444,18 @@ namespace Page4Talents
             return in;
 
         in.attackerIsPlayer = attacker->IsPlayer();
-        in.attackerIsPlayerControlled = attacker->IsControlledByPlayer(); // Unit.h:1328
-        in.attackerEffectiveLevel = attacker->getLevelForTarget(victim);  // Unit.h:1118, Creature.cpp:3120-3131
+        in.attackerIsPlayerControlled = attacker->IsControlledByPlayer();
+        in.attackerEffectiveLevel = attacker->getLevelForTarget(victim);
 
         if (Creature const* creature = attacker->ToCreature())
-            in.attackerIsCreatureBoss = creature->isWorldBoss() || creature->IsDungeonBoss(); // Creature.h:123,131
+            in.attackerIsCreatureBoss = creature->isWorldBoss() || creature->IsDungeonBoss();
 
-        if (Map const* map = victim->FindMap()) // Object.h:638 (no ASSERT)
+        if (Map const* map = victim->FindMap())
         {
-            in.victimInInstance = map->IsDungeon() || map->IsRaid(); // Map.h:300,302
-            in.isPvpContext = map->IsBattlegroundOrArena();          // Map.h:308
+            in.victimInInstance = map->IsDungeon() || map->IsRaid();
+            in.isPvpContext = map->IsBattlegroundOrArena();
         }
 
-        // Unit::IsPvP (Unit.h:1058): player-vs-player duel/flag context is strictly isolated.
         if (attacker->IsPlayer() || (attacker->IsPvP() && victim->IsPvP()))
             in.isPvpContext = true;
 
@@ -710,9 +1463,7 @@ namespace Page4Talents
     }
 
     // =========================================================================
-    // UnitScript: Damage cut (Mage), Melee white penalty (DK), Tank self-heal
-    // scaling (Shaman). Aura 187 (-6) isolation is now handled directly in
-    // core patch Unit.cpp (step2b-4), replacing the retired skeleton undo.
+    // UnitScript: All-10-Class Damage Mitigation, Trade-off Penalties, Threat & Healing
     // =========================================================================
     class Page4TalentUnitScript : public UnitScript
     {
@@ -729,66 +1480,745 @@ namespace Page4Talents
 
         void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
         {
-            // Re-entrancy guard: redirecting 83902 split damage calls Unit::DealDamage,
-            // which invokes OnDamage again on the elemental.
-            thread_local bool s_inSpiritEarthElemSplit = false;
-            if (s_inSpiritEarthElemSplit || damage == 0 || !victim)
+            thread_local bool s_inPage4OnDamage = false;
+            if (s_inPage4OnDamage || damage == 0 || !victim)
                 return;
-
-            Player* shaman = victim->ToPlayer();
-            if (!shaman)
-                return;
-
-            uint8 rank = 0;
-            if (!Page4EffectStateMgr::CheckEffectGuard(shaman, CLASS_SHAMAN, 710, rank))
-                return;
-
-            Creature* elem = sPage4EffectState->FindActiveSpiritEarthElem(shaman);
-            if (!elem || !elem->IsAlive() || elem == victim)
-                return;
-
-            bool const isPvp = (shaman->FindMap() && shaman->FindMap()->IsBattlegroundOrArena())
-                || shaman->IsPvP()
-                || (attacker && attacker->IsControlledByPlayer());
-            uint32 const split = ComputeSpiritEarthElemSplitDamage(damage, isPvp, elem->GetHealth());
-            if (split == 0)
-                return;
-
-            // NOTE: UnitScript::OnDamage (Unit.cpp:1067) does not pass SpellSchoolMask/SpellInfo;
-            // alternative is native Aura 81 SPELL_AURA_SPLIT_DAMAGE_PCT (Unit.cpp:2670) once a
-            // dedicated sub-spell ID is allocated in Spell.dbc.
-            damage -= split;
 
             struct ReentrancyReset
             {
                 bool& flag;
                 ~ReentrancyReset() { flag = false; }
             };
-            s_inSpiritEarthElemSplit = true;
-            ReentrancyReset reset{ s_inSpiritEarthElemSplit };
-            Unit::DealDamage(attacker, elem, split, nullptr, DIRECT_DAMAGE, SPELL_SCHOOL_MASK_NORMAL, nullptr, false);
+
+            // 1) Outgoing tank DPS caps & threat multipliers when attacker is a Page 4 player
+            if (Player* atkPlayer = attacker ? attacker->ToPlayer() : nullptr)
+            {
+                uint32 const atkGuid = atkPlayer->GetGUID().GetCounter();
+                if (atkPlayer->getClass() == CLASS_ROGUE && sPage4EffectState->IsRogueStanceActive(atkGuid))
+                {
+                    damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * RogueBladeDancer::TANK_DPS_KEEP_MULT));
+                    if (damage > 0 && !victim->IsPlayer())
+                    {
+                        float const extraThreat = static_cast<float>(damage * (RogueBladeDancer::THREAT_MULT_BASE - 1.0));
+                        victim->AddThreat(atkPlayer, extraThreat, SPELL_SCHOOL_MASK_NORMAL, nullptr);
+                    }
+                }
+                else if (atkPlayer->getClass() == CLASS_WARLOCK && sPage4EffectState->IsWarlockStanceActive(atkGuid))
+                {
+                    damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * WarlockApotheosis::TANK_DPS_KEEP_MULT));
+                    if (damage > 0 && !victim->IsPlayer())
+                    {
+                        float const extraThreat = static_cast<float>(damage * (WarlockApotheosis::THREAT_MULT_BASE - 1.0));
+                        victim->AddThreat(atkPlayer, extraThreat, SPELL_SCHOOL_MASK_SHADOW, nullptr);
+                    }
+                }
+                else if (atkPlayer->getClass() == CLASS_WARRIOR && sPage4EffectState->IsWarriorStanceActive(atkGuid))
+                {
+                    // Gladiator Warrior relinquishes tank threat (-35% threat)
+                    if (damage > 0 && !victim->IsPlayer())
+                    {
+                        float const reduceThreat = -static_cast<float>(damage * WarriorGladiator::STANCE_THREAT_REDUCTION);
+                        victim->AddThreat(atkPlayer, reduceThreat, SPELL_SCHOOL_MASK_NORMAL, nullptr);
+                    }
+                }
+            }
+
+            if (damage == 0)
+                return;
+
+            // 2) Druid 84124 Ironbark Sanctuary on ANY friendly victim (-25% DR + thorns reflection)
+            if (Aura const* ironbark = victim->GetAura(Page4SpellIds::DRUID_IRONBARK_SANCTUARY))
+            {
+                damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * (1.0 - DruidGrovekeeper::IRONBARK_DR)));
+                if (attacker && attacker != victim && attacker->IsAlive())
+                {
+                    if (Player* casterDruid = ObjectAccessor::FindPlayer(ironbark->GetCasterGUID()))
+                    {
+                        uint32 const nowMs = getMSTime();
+                        Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(casterDruid->GetGUID().GetCounter());
+                        if (getMSTimeDiff(st.druidIronbarkReflectLastMs, nowMs) >= 1000
+                            && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DRUID_SPORE_DETONATION))
+                        {
+                            st.druidIronbarkReflectLastMs = nowMs;
+                            int32 const thornsDmg = static_cast<int32>(std::lround(
+                                std::max(0, casterDruid->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_NATURE))
+                                * DruidGrovekeeper::IRONBARK_THORNS_SP_COEFF));
+                            if (thornsDmg > 0)
+                            {
+                                s_inPage4OnDamage = true;
+                                ReentrancyReset guard{ s_inPage4OnDamage };
+                                CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                                args.AddSpellBP0(thornsDmg);
+                                casterDruid->CastSpell(attacker, Page4SpellIds::DRUID_SPORE_DETONATION, args);
+                            }
+                        }
+                    }
+                }
+            }
+
+            Player* vicPlayer = victim->ToPlayer();
+            if (!vicPlayer || damage == 0)
+                return;
+
+            uint32 const vicGuid = vicPlayer->GetGUID().GetCounter();
+            uint32 const nowMs   = getMSTime();
+
+            switch (vicPlayer->getClass())
+            {
+                case CLASS_SHAMAN:
+                {
+                    uint8 rank = 0;
+                    if (!Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_SHAMAN, 710, rank))
+                        break;
+
+                    Creature* elem = sPage4EffectState->FindActiveSpiritEarthElem(vicPlayer);
+                    if (!elem || !elem->IsAlive() || elem == victim)
+                        break;
+
+                    bool const isPvp = IsPvpCombatContext(attacker, vicPlayer);
+                    uint32 const split = ComputeSpiritEarthElemSplitDamage(damage, isPvp, elem->GetHealth());
+                    if (split > 0)
+                    {
+                        damage -= split;
+                        s_inPage4OnDamage = true;
+                        ReentrancyReset guard{ s_inPage4OnDamage };
+                        Unit::DealDamage(attacker, elem, split, nullptr, DIRECT_DAMAGE, SPELL_SCHOOL_MASK_NORMAL, nullptr, false);
+                    }
+                    break;
+                }
+
+                case CLASS_WARRIOR:
+                {
+                    if (sPage4EffectState->IsWarriorStanceActive(vicGuid))
+                    {
+                        double mult = 1.0 + WarriorGladiator::STANCE_DMG_TAKEN_PENALTY;
+                        if (vicPlayer->HasAura(Page4SpellIds::WARRIOR_SPARTAN_BATTLE_CRY))
+                            mult += WarriorGladiator::SPARTAN_CRY_DMG_TAKEN_PENALTY;
+                        damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * mult));
+                    }
+                    break;
+                }
+
+                case CLASS_HUNTER:
+                {
+                    if (sPage4EffectState->IsHunterStanceActive(vicGuid))
+                    {
+                        uint8 r303 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_HUNTER, 303, r303)
+                            && r303 <= HunterBeastmaster::RANGER_HIDE_DR.size())
+                        {
+                            damage = static_cast<uint32>(std::lround(
+                                static_cast<double>(damage) * (1.0 - HunterBeastmaster::RANGER_HIDE_DR[r303 - 1])));
+                        }
+                    }
+                    break;
+                }
+
+                case CLASS_ROGUE:
+                {
+                    if (!sPage4EffectState->IsRogueStanceActive(vicGuid))
+                        break;
+
+                    double dr = RogueBladeDancer::BASE_PHYS_DR;
+                    uint8 r402 = 0;
+                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 402, r402)
+                        && r402 <= RogueBladeDancer::SWORDHEART_EXTRA_DR.size())
+                    {
+                        dr = ComputeNonArmorDrCapped(dr, RogueBladeDancer::SWORDHEART_EXTRA_DR[r402 - 1], 0.65);
+                    }
+                    if (vicPlayer->HasAura(Page4SpellIds::ROGUE_SHADOW_STAGGER))
+                    {
+                        uint8 r406 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 406, r406)
+                            && r406 <= RogueBladeDancer::FEINT_STAGGER_DR.size())
+                        {
+                            dr = ComputeNonArmorDrCapped(dr, RogueBladeDancer::FEINT_STAGGER_DR[r406 - 1], 0.65);
+                        }
+                    }
+                    if (vicPlayer->HasAura(Page4SpellIds::ROGUE_PHANTOM_MIRAGE))
+                        dr = ComputeNonArmorDrCapped(dr, RogueBladeDancer::PHANTOM_MIRAGE_DR, 0.70);
+
+                    damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * (1.0 - dr)));
+
+                    // Node 403: Riposte Flow Energy restore + threat on incoming hit (2s ICD)
+                    uint8 r403 = 0;
+                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 403, r403)
+                        && r403 <= RogueBladeDancer::RIPOSTE_ENERGY_GAIN.size())
+                    {
+                        Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(vicGuid);
+                        if (getMSTimeDiff(st.rogueRiposteLastMs, nowMs) >= RogueBladeDancer::RIPOSTE_ICD_MS)
+                        {
+                            st.rogueRiposteLastMs = nowMs;
+                            vicPlayer->ModifyPower(POWER_ENERGY, RogueBladeDancer::RIPOSTE_ENERGY_GAIN[r403 - 1]);
+                            if (attacker && !attacker->IsPlayer())
+                                attacker->AddThreat(vicPlayer, 650.0f, SPELL_SCHOOL_MASK_NORMAL, nullptr);
+                        }
+                    }
+                    break;
+                }
+
+                case CLASS_WARLOCK:
+                {
+                    if (!sPage4EffectState->IsWarlockStanceActive(vicGuid))
+                        break;
+
+                    double dr = WarlockApotheosis::BASE_PHYS_DR;
+                    uint8 r902 = 0;
+                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_WARLOCK, 902, r902)
+                        && r902 <= WarlockApotheosis::CARAPACE_EXTRA_DR.size())
+                    {
+                        dr = ComputeNonArmorDrCapped(dr, WarlockApotheosis::CARAPACE_EXTRA_DR[r902 - 1], 0.65);
+                    }
+                    uint8 r907 = 0;
+                    if (vicPlayer->GetPet()
+                        && Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_WARLOCK, 907, r907)
+                        && r907 <= WarlockApotheosis::SYMBIOSIS_PET_DR.size())
+                    {
+                        dr = ComputeNonArmorDrCapped(dr, WarlockApotheosis::SYMBIOSIS_PET_DR[r907 - 1], 0.65);
+                    }
+                    if (vicPlayer->HasAura(Page4SpellIds::WARLOCK_ABYSSAL_BULWARK))
+                        dr = ComputeNonArmorDrCapped(dr, WarlockApotheosis::ABYSSAL_BULWARK_DR, 0.72);
+                    if (vicPlayer->HasAura(Page4SpellIds::WARLOCK_VOIDLORD_PACT))
+                        dr = ComputeNonArmorDrCapped(dr, WarlockApotheosis::VOIDLORD_EXTRA_DR, 0.72);
+
+                    damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * (1.0 - dr)));
+
+                    // Node 903: Felblood Surge Mana restore on hit (2s ICD, 28% MaxMana/min cap)
+                    uint8 r903 = 0;
+                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_WARLOCK, 903, r903)
+                        && r903 <= WarlockApotheosis::FELBLOOD_MANA_PCT.size())
+                    {
+                        Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(vicGuid);
+                        if (getMSTimeDiff(st.warlockFelbloodLastMs, nowMs) >= WarlockApotheosis::FELBLOOD_ICD_MS)
+                        {
+                            uint32 const maxMana = vicPlayer->GetMaxPower(POWER_MANA);
+                            if (maxMana > 0)
+                            {
+                                double const req = static_cast<double>(maxMana) * WarlockApotheosis::FELBLOOD_MANA_PCT[r903 - 1];
+                                double const allowed = st.warlockManaCapTracker.TryConsume(nowMs, req, static_cast<double>(maxMana) * WarlockApotheosis::MANA_CAP_60S_PCT);
+                                if (allowed >= 1.0)
+                                {
+                                    st.warlockFelbloodLastMs = nowMs;
+                                    vicPlayer->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(allowed)));
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                case CLASS_DRUID:
+                {
+                    uint8 r1103 = 0;
+                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_DRUID, 1103, r1103)
+                        && r1103 <= DruidGrovekeeper::BRAMBLE_BARK_DR.size())
+                    {
+                        bool hasBarkOrThorns = vicPlayer->HasAura(DRUID_BARKSKIN_SPELL_ID);
+                        if (!hasBarkOrThorns)
+                        {
+                            for (uint32 thId : DRUID_THORNS_SPELL_IDS)
+                            {
+                                if (vicPlayer->HasAura(thId))
+                                {
+                                    hasBarkOrThorns = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (hasBarkOrThorns)
+                        {
+                            damage = static_cast<uint32>(std::lround(
+                                static_cast<double>(damage) * (1.0 - DruidGrovekeeper::BRAMBLE_BARK_DR[r1103 - 1])));
+                        }
+                    }
+                    break;
+                }
+
+                default:
+                    break;
+            }
         }
 
-        void ModifySpellDamageTaken(Unit* /*target*/, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override
+        void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override
         {
             if (damage <= 0 || !attacker || !spellInfo)
                 return;
 
-            Player* mage = attacker->ToPlayer();
-            if (!mage)
+            Player* player = attacker->ToPlayer();
+            if (!player)
                 return;
 
-            uint8 rank = 0;
-            if (!Page4EffectStateMgr::CheckEffectGuard(mage, CLASS_MAGE, 801, rank))
-                return;
+            uint32 const spellId = spellInfo->Id;
+            uint32 const guidLow = player->GetGUID().GetCounter();
+            uint32 const nowMs   = getMSTime();
 
-            // Exact 36-ID Mage whitelist ONLY (parent channeling 5143..42846 & NPC 31751/32224 excluded).
-            if (!IsMageHealConvSpell(spellInfo->Id))
-                return;
+            switch (player->getClass())
+            {
+                case CLASS_MAGE:
+                {
+                    uint8 rank = 0;
+                    if (!Page4EffectStateMgr::CheckEffectGuard(player, CLASS_MAGE, 801, rank))
+                        return;
+                    if (!IsMageHealConvSpell(spellId))
+                        return;
 
-            Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
-            double const keepMult = std::clamp(1.0 - coeffs.mageDmgCut, 0.0, 1.0);
-            damage = static_cast<int32>(std::lround(static_cast<double>(damage) * keepMult));
+                    Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
+                    double const keepMult = std::clamp(1.0 - coeffs.mageDmgCut, 0.0, 1.0);
+                    damage = static_cast<int32>(std::lround(static_cast<double>(damage) * keepMult));
+                    break;
+                }
+
+                case CLASS_WARRIOR:
+                {
+                    if (!sPage4EffectState->IsWarriorStanceActive(guidLow))
+                        return;
+
+                    bool const isCoreSwordBoard = ContainsSpellIdBinary(WARRIOR_SHIELD_SLAM_SPELL_IDS, spellId)
+                        || ContainsSpellIdBinary(WARRIOR_REVENGE_SPELL_IDS, spellId)
+                        || ContainsSpellIdBinary(WARRIOR_DEVASTATE_SPELL_IDS, spellId)
+                        || ContainsSpellIdBinary(WARRIOR_HEROIC_STRIKE_SPELL_IDS, spellId)
+                        || spellId == Page4SpellIds::WARRIOR_SHIELD_CHARGE
+                        || spellId == Page4SpellIds::WARRIOR_SHIELDBREAKER_SLAM;
+
+                    double mult = 1.0;
+                    if (isCoreSwordBoard)
+                    {
+                        mult *= (1.0 + WarriorGladiator::STANCE_SWORD_BOARD_DMG_BONUS);
+                        if (player->HasAura(Page4SpellIds::WARRIOR_GLADIATOR_ONSLAUGHT))
+                            mult *= (1.0 + WarriorGladiator::ONSLAUGHT_DMG_BONUS);
+                        if (target && target->HasAura(Page4SpellIds::WARRIOR_SHATTERED_GUARD, player->GetGUID()))
+                        {
+                            uint8 r106 = sPage4TalentLedger->GetActiveNodeRank(player, 106);
+                            if (r106 > 0 && r106 <= WarriorGladiator::SHATTERED_GUARD_BONUS_DMG.size())
+                                mult *= (1.0 + WarriorGladiator::SHATTERED_GUARD_BONUS_DMG[r106 - 1]);
+                        }
+
+                        // Node 105: Armor-Rend Rim bonus AP damage on Shield Slam & Shieldbreaker Slam
+                        if (ContainsSpellIdBinary(WARRIOR_SHIELD_SLAM_SPELL_IDS, spellId)
+                            || spellId == Page4SpellIds::WARRIOR_SHIELDBREAKER_SLAM)
+                        {
+                            uint8 r105 = 0;
+                            if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARRIOR, 105, r105)
+                                && r105 <= WarriorGladiator::ARMOR_REND_AP_COEFF.size())
+                            {
+                                damage += static_cast<int32>(std::lround(
+                                    std::max(0.0f, player->GetTotalAttackPowerValue(BASE_ATTACK))
+                                    * WarriorGladiator::ARMOR_REND_AP_COEFF[r105 - 1]));
+                            }
+                        }
+
+                        // Node 107: Bloodsand Momentum sustain
+                        uint8 r107 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARRIOR, 107, r107)
+                            && r107 <= WarriorGladiator::BLOODSAND_HEAL_MAX_HP_PCT.size())
+                        {
+                            Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
+                            if (getMSTimeDiff(st.warriorBloodsandLastMs, nowMs) >= WarriorGladiator::BLOODSAND_ICD_MS)
+                            {
+                                st.warriorBloodsandLastMs = nowMs;
+                                player->ModifyHealth(static_cast<int32>(std::lround(
+                                    player->GetMaxHealth() * WarriorGladiator::BLOODSAND_HEAL_MAX_HP_PCT[r107 - 1])));
+                                player->ModifyPower(POWER_RAGE, WarriorGladiator::BLOODSAND_RAGE_INTERNAL[r107 - 1]);
+                            }
+                        }
+                    }
+
+                    // Node 108: Concussive Shieldwave on Thunder Clap / Shockwave
+                    if (ContainsSpellIdBinary(WARRIOR_THUNDER_CLAP_SPELL_IDS, spellId) || spellId == WARRIOR_SHOCKWAVE_SPELL_ID)
+                    {
+                        uint8 r108 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARRIOR, 108, r108)
+                            && r108 <= WarriorGladiator::SHIELDWAVE_BONUS_DMG.size())
+                        {
+                            mult *= (1.0 + WarriorGladiator::SHIELDWAVE_BONUS_DMG[r108 - 1]);
+                        }
+                    }
+
+                    if (player->HasAura(Page4SpellIds::WARRIOR_SPARTAN_BATTLE_CRY))
+                        mult *= (1.0 + WarriorGladiator::SPARTAN_CRY_DMG_BONUS);
+                    if (player->HasAura(Page4SpellIds::WARRIOR_GLADIATOR_BANNER))
+                        mult *= (1.0 + WarriorGladiator::BANNER_BONUS_DMG);
+
+                    damage = static_cast<int32>(std::lround(static_cast<double>(damage) * mult));
+                    break;
+                }
+
+                case CLASS_PALADIN:
+                {
+                    uint8 r201 = 0;
+                    if (!Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 201, r201))
+                        return;
+
+                    // Trade-off penalty: Crusader Strike & Divine Storm -45%
+                    if (ContainsSpellIdBinary(PALADIN_MELEE_SIGNATURE_SPELL_IDS, spellId))
+                    {
+                        damage = static_cast<int32>(std::lround(static_cast<double>(damage) * (1.0 - PaladinInquisition::MELEE_SIGNATURE_PENALTY)));
+                        return;
+                    }
+
+                    if ((spellInfo->GetSchoolMask() & SPELL_SCHOOL_MASK_HOLY) == 0)
+                        return;
+
+                    double mult = 1.0;
+                    // Node 204: Distant Judicator on Judgements & Hammer of Wrath
+                    if (ContainsSpellIdBinary(PALADIN_JUDGEMENT_SPELL_IDS, spellId)
+                        || ContainsSpellIdBinary(PALADIN_HAMMER_OF_WRATH_SPELL_IDS, spellId))
+                    {
+                        uint8 r204 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 204, r204)
+                            && r204 <= PaladinInquisition::DISTANT_JUDICATOR_DMG_BONUS.size())
+                        {
+                            mult *= (1.0 + PaladinInquisition::DISTANT_JUDICATOR_DMG_BONUS[r204 - 1]);
+                        }
+                    }
+
+                    // Node 205: Brand Penetration per Holy Brand stack
+                    if (target)
+                    {
+                        if (Aura const* brand = target->GetAura(Page4SpellIds::PALADIN_HOLY_BRAND, player->GetGUID()))
+                        {
+                            uint8 r205 = 0;
+                            if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 205, r205)
+                                && r205 <= PaladinInquisition::BRAND_PER_STACK_BONUS.size())
+                            {
+                                mult *= (1.0 + PaladinInquisition::BRAND_PER_STACK_BONUS[r205 - 1] * brand->GetStackAmount());
+                            }
+                        }
+                    }
+
+                    // Node 207: Halo Resonance beyond 12 yds
+                    if (target && player->GetDistance(target) >= 12.0f)
+                    {
+                        uint8 r207 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 207, r207)
+                            && r207 <= PaladinInquisition::HALO_FAR_DMG_BONUS.size())
+                        {
+                            mult *= (1.0 + PaladinInquisition::HALO_FAR_DMG_BONUS[r207 - 1]);
+                        }
+                    }
+
+                    if (player->HasAura(Page4SpellIds::PALADIN_INQUISITOR_FORM))
+                        mult *= (1.0 + PaladinInquisition::ASCENDANCE_HOLY_DMG_BONUS);
+                    if (IsPvpCombatContext(player, target))
+                        mult *= (1.0 - PaladinInquisition::PVP_HOLY_DMG_PENALTY);
+
+                    damage = static_cast<int32>(std::lround(static_cast<double>(damage) * mult));
+                    break;
+                }
+
+                case CLASS_HUNTER:
+                {
+                    uint8 r301 = 0;
+                    if (!Page4EffectStateMgr::CheckEffectGuard(player, CLASS_HUNTER, 301, r301))
+                        return;
+
+                    // Trade-off penalty: all 38 ranged bow/gun/crossbow shots -55%
+                    if (ContainsSpellIdBinary(HUNTER_RANGED_SHOT_SPELL_IDS, spellId))
+                    {
+                        damage = static_cast<int32>(std::lround(static_cast<double>(damage) * (1.0 - HunterBeastmaster::RANGED_SHOT_PENALTY)));
+                        return;
+                    }
+
+                    if (!sPage4EffectState->IsHunterStanceActive(guidLow))
+                        return;
+
+                    bool const isCoreMelee = ContainsSpellIdBinary(HUNTER_RAPTOR_STRIKE_SPELL_IDS, spellId)
+                        || ContainsSpellIdBinary(HUNTER_MONGOOSE_BITE_SPELL_IDS, spellId)
+                        || spellId == Page4SpellIds::HUNTER_FLANKING_STRIKE;
+
+                    double mult = 1.0;
+                    if (isCoreMelee)
+                    {
+                        mult *= (1.0 + HunterBeastmaster::STANCE_MELEE_DMG_BONUS);
+                        uint8 r302 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_HUNTER, 302, r302)
+                            && r302 <= HunterBeastmaster::FERAL_SYNERGY_DMG_BONUS.size())
+                        {
+                            mult *= (1.0 + HunterBeastmaster::FERAL_SYNERGY_DMG_BONUS[r302 - 1]);
+                        }
+                        uint8 r304 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_HUNTER, 304, r304)
+                            && r304 <= HunterBeastmaster::RENDING_BONUS_AP_COEFF.size())
+                        {
+                            damage += static_cast<int32>(std::lround(
+                                std::max(0.0f, player->GetTotalAttackPowerValue(BASE_ATTACK))
+                                * HunterBeastmaster::RENDING_BONUS_AP_COEFF[r304 - 1]));
+                        }
+                    }
+
+                    if (Pet* pet = player->GetPet())
+                    {
+                        uint8 r307 = 0;
+                        if (pet->IsAlive() && player->GetDistance(pet) <= 15.0f
+                            && Page4EffectStateMgr::CheckEffectGuard(player, CLASS_HUNTER, 307, r307)
+                            && r307 <= HunterBeastmaster::BLOODLINE_NEAR_BONUS.size())
+                        {
+                            mult *= (1.0 + HunterBeastmaster::BLOODLINE_NEAR_BONUS[r307 - 1]);
+                        }
+                    }
+
+                    if (player->HasAura(Page4SpellIds::HUNTER_MOKNATHAL_ROAR))
+                        mult *= (1.0 + HunterBeastmaster::MOKNATHAL_ROAR_DMG_BONUS);
+
+                    damage = static_cast<int32>(std::lround(static_cast<double>(damage) * mult));
+                    break;
+                }
+
+                case CLASS_PRIEST:
+                {
+                    uint8 r501 = 0;
+                    if (!Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 501, r501))
+                        return;
+
+                    // Trade-off penalty: Shadow damage -40%
+                    if ((spellInfo->GetSchoolMask() & SPELL_SCHOOL_MASK_SHADOW) != 0)
+                    {
+                        damage = static_cast<int32>(std::lround(static_cast<double>(damage) * (1.0 - PriestSeraphim::SHADOW_DMG_PENALTY)));
+                        return;
+                    }
+
+                    if ((spellInfo->GetSchoolMask() & SPELL_SCHOOL_MASK_HOLY) == 0)
+                        return;
+
+                    double mult = 1.0 + PriestSeraphim::HOLY_OFFENSIVE_DMG_BONUS;
+
+                    // Node 502: Sacred Canticle Mana restore
+                    uint8 r502 = 0;
+                    if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 502, r502)
+                        && r502 <= PriestSeraphim::CANTICLE_MANA_PCT.size())
+                    {
+                        Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
+                        if (getMSTimeDiff(st.priestCanticleLastMs, nowMs) >= PriestSeraphim::CANTICLE_ICD_MS)
+                        {
+                            st.priestCanticleLastMs = nowMs;
+                            player->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(
+                                player->GetMaxPower(POWER_MANA) * PriestSeraphim::CANTICLE_MANA_PCT[r502 - 1])));
+                        }
+                    }
+
+                    // Node 504: Purifying Wildfire — Smite on Holy Fire target extends duration & adds burn
+                    if (target && ContainsSpellIdBinary(PRIEST_SMITE_SPELL_IDS, spellId))
+                    {
+                        Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
+                        if (st.priestSurgeReady)
+                        {
+                            st.priestSurgeReady = false;
+                            mult *= (1.0 + PriestSeraphim::SURGE_NEXT_SMITE_BONUS);
+                        }
+
+                        uint8 r504 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 504, r504)
+                            && r504 <= PriestSeraphim::WILDFIRE_BURN_SP_COEFF.size())
+                        {
+                            for (uint32 hfId : PRIEST_HOLY_FIRE_SPELL_IDS)
+                            {
+                                if (Aura* hfAura = target->GetAura(hfId, player->GetGUID()))
+                                {
+                                    hfAura->SetDuration(std::min<int32>(hfAura->GetDuration() + 2000, 12000));
+                                    damage += static_cast<int32>(std::lround(
+                                        GetPriestEffectiveHolySpellPower(player) * PriestSeraphim::WILDFIRE_BURN_SP_COEFF[r504 - 1]));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // Node 505: Inquisitorial Penance bonus damage
+                    if (ContainsSpellIdBinary(PRIEST_PENANCE_DMG_SPELL_IDS, spellId))
+                    {
+                        uint8 r505 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 505, r505)
+                            && r505 <= PriestSeraphim::PENANCE_BONUS_DMG.size())
+                        {
+                            mult *= (1.0 + PriestSeraphim::PENANCE_BONUS_DMG[r505 - 1]);
+                        }
+                    }
+
+                    // Node 507: Surge of Radiance proc on Holy Fire
+                    if (ContainsSpellIdBinary(PRIEST_HOLY_FIRE_SPELL_IDS, spellId))
+                    {
+                        uint8 r507 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 507, r507)
+                            && r507 <= PriestSeraphim::SURGE_PROC_CHANCE.size()
+                            && roll_chance_f(static_cast<float>(PriestSeraphim::SURGE_PROC_CHANCE[r507 - 1] * 100.0)))
+                        {
+                            sPage4EffectState->GetOrCreateState(guidLow).priestSurgeReady = true;
+                        }
+                    }
+
+                    if (target && target->HasAura(Page4SpellIds::PRIEST_SACRED_FLAME_SEAR, player->GetGUID()))
+                        mult *= (1.0 + PriestSeraphim::PILLAR_VULN_BONUS);
+                    if (player->HasAura(Page4SpellIds::PRIEST_SIX_WINGED_FORM))
+                        mult *= (1.0 + PriestSeraphim::SIX_WINGED_DMG_BONUS);
+                    if (IsPvpCombatContext(player, target))
+                        mult *= (1.0 - PriestSeraphim::PVP_HOLY_DMG_PENALTY);
+
+                    damage = static_cast<int32>(std::lround(static_cast<double>(damage) * mult));
+
+                    // Node 508: Mark of Sanctity threat reduction
+                    uint8 r508 = 0;
+                    if (target && !target->IsPlayer() && Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 508, r508))
+                    {
+                        float const reduceRatio = (r508 >= 2) ? 0.40f : 0.20f;
+                        target->AddThreat(player, -static_cast<float>(damage) * reduceRatio, SPELL_SCHOOL_MASK_HOLY, spellInfo);
+                    }
+                    break;
+                }
+
+                case CLASS_WARLOCK:
+                {
+                    if (!sPage4EffectState->IsWarlockStanceActive(guidLow))
+                        return;
+
+                    // Node 905: Soul-Gorged Leech on Searing Pain & Corruption (2.5s ICD, 45% MaxHP/min cap)
+                    if (ContainsSpellIdBinary(WARLOCK_SEARING_PAIN_SPELL_IDS, spellId)
+                        || ContainsSpellIdBinary(WARLOCK_CORRUPTION_SPELL_IDS, spellId))
+                    {
+                        uint8 r905 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARLOCK, 905, r905)
+                            && r905 <= WarlockApotheosis::SOUL_LEECH_HEAL_PCT.size())
+                        {
+                            Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
+                            if (getMSTimeDiff(st.warlockSoulLeechLastMs, nowMs) >= WarlockApotheosis::SOUL_LEECH_ICD_MS)
+                            {
+                                uint32 const maxHp = player->GetMaxHealth();
+                                if (maxHp > 0)
+                                {
+                                    bool const isPvp = IsPvpCombatContext(player, target);
+                                    double const req = static_cast<double>(maxHp) * WarlockApotheosis::SOUL_LEECH_HEAL_PCT[r905 - 1] * (isPvp ? 0.75 : 1.0);
+                                    double const allowed = st.warlockSelfHealCapTracker.TryConsume(nowMs, req, static_cast<double>(maxHp) * WarlockApotheosis::SELFHEAL_CAP_60S_PCT);
+                                    if (allowed >= 1.0)
+                                    {
+                                        st.warlockSoulLeechLastMs = nowMs;
+                                        player->ModifyHealth(static_cast<int32>(std::lround(allowed)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Node 904: Netherfire Tremor extra threat on Shadowflame & Hellfire
+                    if (target && !target->IsPlayer() && ContainsSpellIdBinary(WARLOCK_AOE_THREAT_SPELL_IDS, spellId))
+                    {
+                        uint8 r904 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARLOCK, 904, r904)
+                            && r904 <= WarlockApotheosis::NETHERFIRE_EXTRA_THREAT.size())
+                        {
+                            double const extraThreat = ComputeEarthShatterExtraThreat(
+                                static_cast<double>(damage), r904, WarlockApotheosis::THREAT_MULT_BASE, WarlockApotheosis::THREAT_MULT_CAP);
+                            if (extraThreat > 0.0)
+                                target->AddThreat(player, static_cast<float>(extraThreat), spellInfo->GetSchoolMask(), spellInfo);
+                        }
+                    }
+                    break;
+                }
+
+                case CLASS_DRUID:
+                {
+                    uint8 r1101 = 0;
+                    if (!Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DRUID, 1101, r1101))
+                        return;
+
+                    // Trade-off penalty: Starfire / Shred / Mangle (Cat) -20%
+                    if (ContainsSpellIdBinary(DRUID_PENALIZED_DIRECT_SPELL_IDS, spellId))
+                    {
+                        damage = static_cast<int32>(std::lround(static_cast<double>(damage) * (1.0 - DruidGrovekeeper::PENALIZED_DIRECT_CUT)));
+                        return;
+                    }
+
+                    if ((spellInfo->GetSchoolMask() & SPELL_SCHOOL_MASK_NATURE) == 0)
+                        return;
+
+                    double mult = 1.0;
+                    if (ContainsSpellIdBinary(DRUID_WRATH_SPELL_IDS, spellId)
+                        || ContainsSpellIdBinary(DRUID_INSECT_SWARM_SPELL_IDS, spellId)
+                        || ContainsSpellIdBinary(DRUID_THORNS_SPELL_IDS, spellId))
+                    {
+                        mult *= (1.0 + DruidGrovekeeper::NATURE_CORE_DMG_BONUS);
+                    }
+
+                    // Node 1105: Sylvan Symbiosis while Ancient Treant is active
+                    if (sPage4EffectState->CountLiveAncientTreants(player) > 0)
+                    {
+                        uint8 r1105 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DRUID, 1105, r1105)
+                            && r1105 <= DruidGrovekeeper::SYMBIOSIS_NATURE_BONUS.size())
+                        {
+                            mult *= (1.0 + DruidGrovekeeper::SYMBIOSIS_NATURE_BONUS[r1105 - 1]);
+                            Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
+                            if (getMSTimeDiff(st.druidSymbiosisManaLastMs, nowMs) >= 3000)
+                            {
+                                st.druidSymbiosisManaLastMs = nowMs;
+                                player->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(
+                                    player->GetMaxPower(POWER_MANA) * DruidGrovekeeper::SYMBIOSIS_MANA_PCT[r1105 - 1])));
+                            }
+                        }
+                    }
+
+                    if (player->HasAura(Page4SpellIds::DRUID_AVATAR_NORDRASSIL))
+                        mult *= (1.0 + DruidGrovekeeper::AVATAR_NATURE_DMG_BONUS);
+
+                    damage = static_cast<int32>(std::lround(static_cast<double>(damage) * mult));
+
+                    // Node 1104: Spore Detonation on Wrath hit against target with Insect Swarm or Moonfire
+                    if (target && target->IsAlive() && ContainsSpellIdBinary(DRUID_WRATH_SPELL_IDS, spellId))
+                    {
+                        uint8 r1104 = 0;
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DRUID, 1104, r1104)
+                            && r1104 <= DruidGrovekeeper::SPORE_DETONATE_SP_COEFF.size()
+                            && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DRUID_SPORE_DETONATION))
+                        {
+                            Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
+                            if (getMSTimeDiff(st.druidSporeLastMs, nowMs) >= DruidGrovekeeper::SPORE_ICD_MS)
+                            {
+                                bool hasNatureDot = false;
+                                for (uint32 isId : DRUID_INSECT_SWARM_SPELL_IDS)
+                                    if (target->HasAura(isId, player->GetGUID())) { hasNatureDot = true; break; }
+                                if (!hasNatureDot)
+                                {
+                                    for (uint32 mfId : DRUID_MOONFIRE_SPELL_IDS)
+                                        if (target->HasAura(mfId, player->GetGUID())) { hasNatureDot = true; break; }
+                                }
+                                if (hasNatureDot)
+                                {
+                                    st.druidSporeLastMs = nowMs;
+                                    double const sp = std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_NATURE));
+                                    int32 const sporeDmg = static_cast<int32>(std::lround(
+                                        sp * DruidGrovekeeper::SPORE_DETONATE_SP_COEFF[r1104 - 1]));
+                                    if (sporeDmg > 0)
+                                    {
+                                        CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                                        args.AddSpellBP0(sporeDmg);
+                                        player->CastSpell(target, Page4SpellIds::DRUID_SPORE_DETONATION, args);
+                                    }
+
+                                    // Node 1108: Verdant Sap heal on Spore Detonation
+                                    uint8 r1108 = 0;
+                                    if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DRUID, 1108, r1108)
+                                        && r1108 <= DruidGrovekeeper::VERDANT_SAP_HEAL_SP_COEFF.size()
+                                        && getMSTimeDiff(st.druidVerdantSapLastMs, nowMs) >= DruidGrovekeeper::VERDANT_SAP_ICD_MS
+                                        && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DRUID_VERDANT_SAP))
+                                    {
+                                        st.druidVerdantSapLastMs = nowMs;
+                                        int32 const sapHeal = static_cast<int32>(std::lround(
+                                            sp * DruidGrovekeeper::VERDANT_SAP_HEAL_SP_COEFF[r1108 - 1]));
+                                        if (sapHeal > 0)
+                                        {
+                                            CastSpellExtraArgs hArgs(TRIGGERED_FULL_MASK);
+                                            hArgs.AddSpellBP0(sapHeal);
+                                            player->CastSpell(player, Page4SpellIds::DRUID_VERDANT_SAP, hArgs);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+
+                default:
+                    break;
+            }
         }
 
         void ModifyMeleeDamage(Unit* /*target*/, Unit* attacker, uint32& damage) override
@@ -796,17 +2226,84 @@ namespace Page4Talents
             if (damage == 0 || !attacker)
                 return;
 
-            Player* dk = attacker->ToPlayer();
-            if (!dk)
+            Player* player = attacker->ToPlayer();
+            if (!player)
                 return;
 
-            uint8 rank = 0;
-            if (!Page4EffectStateMgr::CheckEffectGuard(dk, CLASS_DEATH_KNIGHT, 601, rank))
-                return;
+            uint32 const guidLow = player->GetGUID().GetCounter();
 
-            // Node 601 white melee penalty (-55% baseline from Coefficients.h; NOT duplicated here).
-            double const keepMult = std::clamp(1.0 - DkNecromancer::MELEE_WHITE_DMG_PENALTY, 0.0, 1.0);
-            damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * keepMult));
+            switch (player->getClass())
+            {
+                case CLASS_DEATH_KNIGHT:
+                {
+                    uint8 rank = 0;
+                    if (!Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DEATH_KNIGHT, 601, rank))
+                        return;
+                    double const keepMult = std::clamp(1.0 - DkNecromancer::MELEE_WHITE_DMG_PENALTY, 0.0, 1.0);
+                    damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * keepMult));
+                    break;
+                }
+
+                case CLASS_PALADIN:
+                {
+                    uint8 rank = 0;
+                    if (!Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 201, rank))
+                        return;
+                    double const keepMult = std::clamp(1.0 - PaladinInquisition::MELEE_WHITE_PENALTY, 0.0, 1.0);
+                    damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * keepMult));
+                    break;
+                }
+
+                case CLASS_HUNTER:
+                {
+                    if (!sPage4EffectState->IsHunterStanceActive(guidLow))
+                        return;
+
+                    double mult = 1.0 + HunterBeastmaster::STANCE_MELEE_DMG_BONUS;
+                    if (Pet* pet = player->GetPet())
+                    {
+                        uint8 r307 = 0;
+                        if (pet->IsAlive() && player->GetDistance(pet) <= 15.0f
+                            && Page4EffectStateMgr::CheckEffectGuard(player, CLASS_HUNTER, 307, r307)
+                            && r307 <= HunterBeastmaster::BLOODLINE_NEAR_BONUS.size())
+                        {
+                            mult *= (1.0 + HunterBeastmaster::BLOODLINE_NEAR_BONUS[r307 - 1]);
+                        }
+                    }
+                    if (player->HasAura(Page4SpellIds::HUNTER_MOKNATHAL_ROAR))
+                        mult *= (1.0 + HunterBeastmaster::MOKNATHAL_ROAR_DMG_BONUS);
+
+                    damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * mult));
+
+                    uint32 const nowMs = getMSTime();
+                    Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
+                    if (getMSTimeDiff(st.hunterManaLastMs, nowMs) >= HunterBeastmaster::MELEE_MANA_ICD_MS)
+                    {
+                        st.hunterManaLastMs = nowMs;
+                        uint32 const maxMana = player->GetMaxPower(POWER_MANA);
+                        if (maxMana > 0)
+                            player->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(maxMana * HunterBeastmaster::MELEE_MANA_RESTORE_PCT)));
+                    }
+                    break;
+                }
+
+                case CLASS_WARRIOR:
+                {
+                    if (!sPage4EffectState->IsWarriorStanceActive(guidLow))
+                        return;
+                    double mult = 1.0;
+                    if (player->HasAura(Page4SpellIds::WARRIOR_SPARTAN_BATTLE_CRY))
+                        mult *= (1.0 + WarriorGladiator::SPARTAN_CRY_DMG_BONUS);
+                    if (player->HasAura(Page4SpellIds::WARRIOR_GLADIATOR_BANNER))
+                        mult *= (1.0 + WarriorGladiator::BANNER_BONUS_DMG);
+                    if (mult != 1.0)
+                        damage = static_cast<uint32>(std::lround(static_cast<double>(damage) * mult));
+                    break;
+                }
+
+                default:
+                    break;
+            }
         }
 
         void ModifyHealReceived(Unit* target, Unit* healer, uint32& heal, SpellInfo const* spellInfo) override
@@ -814,55 +2311,86 @@ namespace Page4Talents
             if (heal == 0 || !target || !healer || !spellInfo)
                 return;
 
-            // Node 707 self-heal business rule (target == healer).
-            // Core Unit.cpp:8275 swapped (healer, target) arg order is fixed in page4-core.patch (step2b-4).
-            if (target != healer)
-                return;
-
-            Player* shaman = target->ToPlayer();
-            if (!shaman)
-                return;
-
-            uint8 rank = 0;
-            if (!Page4EffectStateMgr::CheckEffectGuard(shaman, CLASS_SHAMAN, 707, rank))
-                return;
-
-            if (!sPage4EffectState->IsShamanStanceActive(shaman->GetGUID().GetCounter()))
-                return;
-
-            // Exact 14-ID Healing Wave whitelist ONLY.
-            if (!ContainsSpellIdBinary(SHAMAN_HEALING_WAVE_SPELL_IDS, spellInfo->Id))
-                return;
-
-            Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
-            bool const isPvp = (shaman->FindMap() && shaman->FindMap()->IsBattlegroundOrArena()) || shaman->IsPvP();
-            double const healMult = ComputeShamanTankHealMultiplier(isPvp, coeffs);
-            double const scaled = static_cast<double>(heal) * healMult;
-
-            uint32 const maxHp = shaman->GetMaxHealth();
-            if (maxHp == 0)
+            // 1) Priest 501 Seraphim trade-off: direct & HoT healing on allies reduced by 40%
+            if (Player* healerPlayer = healer->ToPlayer())
             {
-                heal = 0;
+                if (healerPlayer->getClass() == CLASS_PRIEST && target != healer)
+                {
+                    uint8 r501 = 0;
+                    if (Page4EffectStateMgr::CheckEffectGuard(healerPlayer, CLASS_PRIEST, 501, r501))
+                        heal = static_cast<uint32>(std::lround(static_cast<double>(heal) * (1.0 - PriestSeraphim::ALLY_HEAL_PENALTY)));
+                }
+            }
+
+            if (heal == 0)
+                return;
+
+            Player* targetPlayer = target->ToPlayer();
+            if (!targetPlayer)
+                return;
+
+            uint32 const targetGuid = targetPlayer->GetGUID().GetCounter();
+
+            // 2) Rogue 402 Swordheart Vitality & Warlock 902 Abyssal Carapace healing received bonus
+            if (targetPlayer->getClass() == CLASS_ROGUE && sPage4EffectState->IsRogueStanceActive(targetGuid))
+            {
+                uint8 r402 = 0;
+                if (Page4EffectStateMgr::CheckEffectGuard(targetPlayer, CLASS_ROGUE, 402, r402)
+                    && r402 <= RogueBladeDancer::SWORDHEART_HEAL_TAKEN_BONUS.size())
+                {
+                    heal = static_cast<uint32>(std::lround(
+                        static_cast<double>(heal) * (1.0 + RogueBladeDancer::SWORDHEART_HEAL_TAKEN_BONUS[r402 - 1])));
+                }
                 return;
             }
 
-            double const cap60s = static_cast<double>(maxHp) * coeffs.shamanSelfHealCap60sPct;
-            Page4PlayerRuntimeState& state = sPage4EffectState->GetOrCreateState(shaman->GetGUID().GetCounter());
-            double const allowed = state.shamanSelfHealCapTracker.TryConsume(getMSTime(), scaled, cap60s);
-            heal = static_cast<uint32>(std::lround(allowed));
-        }
+            if (targetPlayer->getClass() == CLASS_WARLOCK && sPage4EffectState->IsWarlockStanceActive(targetGuid))
+            {
+                uint8 r902 = 0;
+                if (Page4EffectStateMgr::CheckEffectGuard(targetPlayer, CLASS_WARLOCK, 902, r902)
+                    && r902 <= WarlockApotheosis::CARAPACE_HEAL_TAKEN_BONUS.size())
+                {
+                    heal = static_cast<uint32>(std::lround(
+                        static_cast<double>(heal) * (1.0 + WarlockApotheosis::CARAPACE_HEAL_TAKEN_BONUS[r902 - 1])));
+                }
+                return;
+            }
 
-        // Retired in step2b-4: skeleton OnBeforeRollMeleeOutcomeAgainst unconditional undo
-        // (formerly +600) has been removed because core/page4-core.patch now isolates spell 83221's
-        // Aura 187 directly inside Unit::GetUnitCriticalChance and Unit::SpellTakenCritChance
-        // before clamping to 0. Retaining the skeleton undo would double-compensate.
+            // 3) Shaman Node 707 self-heal scaling
+            if (target == healer && targetPlayer->getClass() == CLASS_SHAMAN)
+            {
+                uint8 rank = 0;
+                if (!Page4EffectStateMgr::CheckEffectGuard(targetPlayer, CLASS_SHAMAN, 707, rank))
+                    return;
+                if (!sPage4EffectState->IsShamanStanceActive(targetGuid))
+                    return;
+                if (!ContainsSpellIdBinary(SHAMAN_HEALING_WAVE_SPELL_IDS, spellInfo->Id))
+                    return;
+
+                Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
+                bool const isPvp = (targetPlayer->FindMap() && targetPlayer->FindMap()->IsBattlegroundOrArena()) || targetPlayer->IsPvP();
+                double const healMult = ComputeShamanTankHealMultiplier(isPvp, coeffs);
+                double const scaled = static_cast<double>(heal) * healMult;
+
+                uint32 const maxHp = targetPlayer->GetMaxHealth();
+                if (maxHp == 0)
+                {
+                    heal = 0;
+                    return;
+                }
+
+                double const cap60s = static_cast<double>(maxHp) * coeffs.shamanSelfHealCap60sPct;
+                Page4PlayerRuntimeState& state = sPage4EffectState->GetOrCreateState(targetGuid);
+                double const allowed = state.shamanSelfHealCapTracker.TryConsume(getMSTime(), scaled, cap60s);
+                heal = static_cast<uint32>(std::lround(allowed));
+            }
+        }
     };
 
     // =========================================================================
-    // Mage · Timeweaver SpellScripts / AuraScripts (skeleton)
+    // Batch-1 Existing SpellScripts & AuraScripts (Mage / DK / Shaman)
     // =========================================================================
 
-    // 83101 - 青铜沙漏 (passive proc aura; mirrors Vampiric Embrace spell_priest.cpp:1016-1052)
     class spell_page4_mage_timeweaver_proc : public AuraScript
     {
         PrepareAuraScript(spell_page4_mage_timeweaver_proc);
@@ -870,11 +2398,7 @@ namespace Page4Talents
         bool CheckProc(ProcEventInfo& eventInfo)
         {
             SpellInfo const* procSpell = eventInfo.GetSpellInfo();
-            if (!procSpell)
-                return false;
-
-            // Strict 36-ID exact whitelist; parent channeling 5143..42846 & NPC 31751/32224 excluded.
-            if (!IsMageHealConvSpell(procSpell->Id))
+            if (!procSpell || !IsMageHealConvSpell(procSpell->Id))
                 return false;
 
             DamageInfo* damageInfo = eventInfo.GetDamageInfo();
@@ -896,7 +2420,6 @@ namespace Page4Talents
             if (!mage || !damageInfo || damageInfo->GetDamage() == 0)
                 return;
 
-            // Safe no-op until 83123 is registered in Spell.dbc (step2b-3).
             if (!Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::MAGE_CONV_HEAL_TRIGGER))
                 return;
 
@@ -905,16 +2428,11 @@ namespace Page4Talents
                 return;
 
             Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
-
             uint8 const flowRank = sPage4TalentLedger->GetActiveNodeRank(mage, 802);
             double kConv = coeffs.mageConvBase;
             if (flowRank > 0 && flowRank <= MageTimeweaver::FLOW_RHYTHM_K_CONV_BONUS.size())
                 kConv += MageTimeweaver::FLOW_RHYTHM_K_CONV_BONUS[flowRank - 1];
 
-            // Verified Evocation (12051) channel check (step2b-3):
-            //   Unit::GetCurrentSpell / CURRENT_CHANNELED_SPELL     : core/src/server/game/Entities/Unit/Unit.h:564,1592
-            //   Spell::getState / SPELL_STATE_FINISHED / GetSpellInfo: core/src/server/game/Spells/Spell.h:240,497,609
-            //   Core precedent                                      : core/src/server/game/Entities/Unit/Unit.cpp:1016-1017,4112-4113
             double fEvo = 1.0;
             if (Spell const* channeledSpell = mage->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
             {
@@ -943,7 +2461,6 @@ namespace Page4Talents
             if (perBeaconHeal <= 0)
                 return;
 
-            // 83123 MUST enforce BonusMultiplier=0 & CanCrit=false in step2b-3 DBC.
             for (Player* beaconTarget : beacons)
                 mage->CastCustomSpell(beaconTarget, Page4SpellIds::MAGE_CONV_HEAL_TRIGGER, &perBeaconHeal, nullptr, nullptr, true, nullptr, aurEff);
         }
@@ -955,7 +2472,6 @@ namespace Page4Talents
         }
     };
 
-    // 83121 - 时光道标 (tracks up to 2 beacon targets)
     class spell_page4_mage_time_beacon : public AuraScript
     {
         PrepareAuraScript(spell_page4_mage_time_beacon);
@@ -983,11 +2499,6 @@ namespace Page4Talents
         }
     };
 
-    // =========================================================================
-    // Death Knight · Necromancer SpellScripts / AuraScripts (skeleton)
-    // =========================================================================
-
-    // 83021 - 死灵骨箭
     class spell_page4_dk_bone_bolt : public SpellScript
     {
         PrepareSpellScript(spell_page4_dk_bone_bolt);
@@ -1000,21 +2511,15 @@ namespace Page4Talents
                 return;
 
             Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
-            // 待确认: 83021 显式 spell_bonus_data 与 EffectBonusMultiplier (coeffs.dkBoneBoltSpCoeff)
-            //         在 step2b-3 DBC 配置，防止与脚本加成重复计算。
-            (void)coeffs.dkBoneBoltSpCoeff;
-
             Page4PlayerRuntimeState& state = sPage4EffectState->GetOrCreateState(dk->GetGUID().GetCounter());
             double const allowedRp = state.dkRpCapTracker.TryConsume(
                 getMSTime(), DkNecromancer::BONE_BOLT_RP_GAIN, coeffs.dkRpCap60s);
             if (allowedRp > 0.0)
             {
-                // Runic Power internal unit is 10x (Unit.cpp:6967,12280).
                 int32 const rpInternal = static_cast<int32>(std::lround(allowedRp * 10.0));
                 dk->ModifyPower(POWER_RUNIC_POWER, rpInternal);
             }
 
-            // Node 605: Shatter Volley every Nth Bone Bolt (safe no-op if 83022 unregistered).
             uint8 volleyRank = 0;
             if (Page4EffectStateMgr::CheckEffectGuard(dk, CLASS_DEATH_KNIGHT, 605, volleyRank))
             {
@@ -1025,7 +2530,7 @@ namespace Page4Talents
                     if (Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DK_SHATTER_SPLINTER))
                     {
                         if (Unit* target = GetExplTargetUnit())
-                            dk->CastSpell(target, Page4SpellIds::DK_SHATTER_SPLINTER, true);
+                            dk->CastSpell(target, Page4SpellIds::DK_SHATTER_SPLINTER, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
                     }
                 }
             }
@@ -1037,7 +2542,6 @@ namespace Page4Talents
         }
     };
 
-    // 83004 - 疫病远爆 (passive proc aura triggered by Death Coil)
     class spell_page4_dk_plague_detonate : public AuraScript
     {
         PrepareAuraScript(spell_page4_dk_plague_detonate);
@@ -1073,28 +2577,24 @@ namespace Page4Talents
                 return;
 
             Aura* bloodPlague = target->GetAura(Page4SpellIds::DK_BLOOD_PLAGUE, dk->GetGUID());
-            Aura* frostFever = target->GetAura(Page4SpellIds::DK_FROST_FEVER, dk->GetGUID());
-            if (!bloodPlague || !frostFever)
+            Aura* frostFever  = target->GetAura(Page4SpellIds::DK_FROST_FEVER, dk->GetGUID());
+            if (!bloodPlague && !frostFever)
                 return;
 
             uint8 rank = 0;
-            if (!Page4EffectStateMgr::CheckEffectGuard(dk, CLASS_DEATH_KNIGHT, 604, rank))
-                return;
-            if (rank > DkNecromancer::PLAGUE_DETONATE_TICK_MULT.size())
+            if (!Page4EffectStateMgr::CheckEffectGuard(dk, CLASS_DEATH_KNIGHT, 604, rank)
+                || rank > DkNecromancer::PLAGUE_DETONATE_TICK_MULT.size())
                 return;
 
             int32 const consumeMs = static_cast<int32>(std::lround(std::max(0.0, coeffs.dkPlagueConsumeSec) * 1000.0));
-            if (consumeMs <= 0 || bloodPlague->GetDuration() <= 0 || frostFever->GetDuration() <= 0)
+            if (consumeMs <= 0)
                 return;
 
             double const rankTickMult = DkNecromancer::PLAGUE_DETONATE_TICK_MULT[rank - 1];
 
-            // Follows vanilla DK disease snapshot & crit calculation (SpellAuraEffects.cpp:6370-6465):
-            //   - <= 3.0s (remainingMs <= consumeMs): exhaust remaining duration and scale burst proportionally;
-            //   - >  3.0s (remainingMs >  consumeMs): preserve original SetDuration(remainingMs - consumeMs) path.
             auto detonateDisease = [&](Aura* diseaseAura) -> bool
             {
-                if (!diseaseAura)
+                if (!diseaseAura || diseaseAura->GetDuration() <= 0)
                     return false;
 
                 AuraEffect const* dotEff = diseaseAura->GetEffect(EFFECT_0);
@@ -1113,12 +2613,12 @@ namespace Page4Talents
                 if (diseaseSpell && burstDmg > 0 && target->IsAlive() && !target->IsImmunedToDamage(dk, diseaseSpell))
                 {
                     burstDmg = target->SpellDamageBonusTaken(dk, diseaseSpell, burstDmg, DOT, diseaseAura->GetStackAmount());
-                    bool const crit = roll_chance_f(dotEff->GetCritChance()); // SpellAuraEffects.h:109
+                    bool const crit = roll_chance_f(dotEff->GetCritChance());
                     if (crit)
-                        burstDmg = Unit::SpellCriticalDamageBonus(dk, diseaseSpell, burstDmg, target); // Unit.h:1289
+                        burstDmg = Unit::SpellCriticalDamageBonus(dk, diseaseSpell, burstDmg, target);
 
                     DamageInfo dmgInfo(dk, target, burstDmg, diseaseSpell, diseaseSpell->GetSchoolMask(), DOT);
-                    Unit::CalcAbsorbResist(dmgInfo, false, dotEff->GetCasterLevel()); // SpellAuraEffects.h:111
+                    Unit::CalcAbsorbResist(dmgInfo, false, dotEff->GetCasterLevel());
                     uint32 absorb = dmgInfo.GetAbsorb();
                     uint32 resist = dmgInfo.GetResist();
                     uint32 finalDmg = dmgInfo.GetDamage();
@@ -1127,7 +2627,6 @@ namespace Page4Talents
                     Unit::DealDamage(dk, target, finalDmg, nullptr, DOT, diseaseSpell->GetSchoolMask(), diseaseSpell, true);
                 }
 
-                // Mutate aura duration strictly after reading snapshot & caster level from dotEff.
                 if (calc.exhaustDisease)
                     target->RemoveAura(diseaseAura, AURA_REMOVE_BY_EXPIRE);
                 else
@@ -1148,7 +2647,6 @@ namespace Page4Talents
         }
     };
 
-    // 83024 - 霜骸领主 (despawn old tracked summons BEFORE handle_immediate spawns the new ones)
     class spell_page4_dk_frostbone_lord : public SpellScript
     {
         PrepareSpellScript(spell_page4_dk_frostbone_lord);
@@ -1160,8 +2658,6 @@ namespace Page4Talents
             if (!Page4EffectStateMgr::CheckEffectGuard(dk, CLASS_DEATH_KNIGHT, 609, rank))
                 return;
 
-            // Spell.cpp:4051 (BeforeCast) runs BEFORE 4243 (handle_immediate -> EffectSummonType -> IsSummonedBy).
-            // Despawning here cleans only previous instances and never kills the newly summoned creatures.
             Page4PlayerRuntimeState& state = sPage4EffectState->GetOrCreateState(dk->GetGUID().GetCounter());
             sPage4EffectState->DespawnTrackedSummons(dk, state.dkFrostboneSummons);
         }
@@ -1172,11 +2668,6 @@ namespace Page4Talents
         }
     };
 
-    // =========================================================================
-    // Shaman · Earthwarden SpellScripts
-    // =========================================================================
-
-    // 83203 - 盾脉雷震（被动光环：格挡触发 83223，规则见 spell_proc 83203: ProcFlags=40, HitMask=64, Cooldown=1500ms）
     class spell_page4_shaman_shield_pulse_proc : public AuraScript
     {
         PrepareAuraScript(spell_page4_shaman_shield_pulse_proc);
@@ -1187,19 +2678,16 @@ namespace Page4Talents
             uint8 rank = 0;
             if (!Page4EffectStateMgr::CheckEffectGuard(shaman, CLASS_SHAMAN, 703, rank))
                 return false;
-
             return sPage4EffectState->IsShamanStanceActive(shaman->GetGUID().GetCounter());
         }
 
         void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo& /*eventInfo*/)
         {
             PreventDefaultAction();
-
             Player* shaman = GetTarget() ? GetTarget()->ToPlayer() : nullptr;
             if (!shaman || !Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::SHAMAN_SHIELD_PULSE))
                 return;
-
-            shaman->CastSpell(shaman, Page4SpellIds::SHAMAN_SHIELD_PULSE, true);
+            shaman->CastSpell(shaman, Page4SpellIds::SHAMAN_SHIELD_PULSE, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
         }
 
         void Register() override
@@ -1209,7 +2697,6 @@ namespace Page4Talents
         }
     };
 
-    // 83204 - 地裂震荡（被动光环：火新星/闪电链施放触发 83224，规则见 spell_proc 83204: ProcFlags=81920, SpellPhaseMask=1 CAST）
     class spell_page4_shaman_earth_shatter_proc : public AuraScript
     {
         PrepareAuraScript(spell_page4_shaman_earth_shatter_proc);
@@ -1224,19 +2711,16 @@ namespace Page4Talents
             uint8 rank = 0;
             if (!Page4EffectStateMgr::CheckEffectGuard(shaman, CLASS_SHAMAN, 704, rank))
                 return false;
-
             return sPage4EffectState->IsShamanStanceActive(shaman->GetGUID().GetCounter());
         }
 
         void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo& /*eventInfo*/)
         {
             PreventDefaultAction();
-
             Player* shaman = GetTarget() ? GetTarget()->ToPlayer() : nullptr;
             if (!shaman || !Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::SHAMAN_EARTH_SHATTER))
                 return;
-
-            shaman->CastSpell(shaman, Page4SpellIds::SHAMAN_EARTH_SHATTER, true);
+            shaman->CastSpell(shaman, Page4SpellIds::SHAMAN_EARTH_SHATTER, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
         }
 
         void Register() override
@@ -1246,7 +2730,6 @@ namespace Page4Talents
         }
     };
 
-    // 83223 - 盾脉雷震 (block mana return capped by Cap_mana_60s_pct)
     class spell_page4_shaman_shield_pulse : public SpellScript
     {
         PrepareSpellScript(spell_page4_shaman_shield_pulse);
@@ -1257,7 +2740,6 @@ namespace Page4Talents
             uint8 rank = 0;
             if (!Page4EffectStateMgr::CheckEffectGuard(shaman, CLASS_SHAMAN, 703, rank))
                 return;
-
             if (!sPage4EffectState->IsShamanStanceActive(shaman->GetGUID().GetCounter()))
                 return;
 
@@ -1281,16 +2763,13 @@ namespace Page4Talents
         }
     };
 
-    // 83224 - 地裂震荡 (220-260 + 35% AP, AOE cap N_aoe_cap, AddThreat capped at M_threat_cap=2.60,
-    //                    -10% attack-speed slow mutually exclusive with Warrior Thunder Clap / spell_group 1059)
     class spell_page4_shaman_earth_shatter : public SpellScript
     {
         PrepareSpellScript(spell_page4_shaman_earth_shatter);
 
         void FilterTargets(std::list<WorldObject*>& targets)
         {
-            Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
-            uint32 const aoeCap = coeffs.shamanAoeTargetCap;
+            uint32 const aoeCap = GetRuntimeCoefficients().shamanAoeTargetCap;
             if (aoeCap == 0)
             {
                 targets.clear();
@@ -1311,11 +2790,9 @@ namespace Page4Talents
             double const baseRoll = static_cast<double>(urand(
                 static_cast<uint32>(ShamanEarthwarden::EARTH_SHATTER_BASE_DMG_MIN),
                 static_cast<uint32>(ShamanEarthwarden::EARTH_SHATTER_BASE_DMG_MAX)));
-            double const ap = static_cast<double>(std::max(0.0f, shaman->GetTotalAttackPowerValue(BASE_ATTACK))); // Unit.h:1224
-            // 校准口径：单一可调常量 EARTH_SHATTER_DMG_TUNE_SCALE（默认 1.0），
-            // 木桩红线：坦克总 DPS <= 同装等输出萨 60%（TANK_DPS_RATIO_CAP），木桩实测后置。
+            double const ap = static_cast<double>(std::max(0.0f, shaman->GetTotalAttackPowerValue(BASE_ATTACK)));
             double const dmg = ComputeEarthShatterDamage(baseRoll, ap, ShamanEarthwarden::EARTH_SHATTER_DMG_TUNE_SCALE);
-            SetHitDamage(static_cast<int32>(std::lround(dmg))); // SpellScript.h:443
+            SetHitDamage(static_cast<int32>(std::lround(dmg)));
         }
 
         void HandleAfterHit()
@@ -1325,7 +2802,6 @@ namespace Page4Talents
             uint8 rank = 0;
             if (!target || !Page4EffectStateMgr::CheckEffectGuard(shaman, CLASS_SHAMAN, 704, rank))
                 return;
-
             if (!sPage4EffectState->IsShamanStanceActive(shaman->GetGUID().GetCounter()))
                 return;
 
@@ -1333,15 +2809,13 @@ namespace Page4Talents
             if (dealtDmg <= 0)
                 return;
 
-            Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
-            // Defs node 704 maxRank=3 -> rank 1/2/3 maps to +20%/35%/50% extra threat, capped at M_threat_cap=2.60.
             double const extraThreat = ComputeEarthShatterExtraThreat(
                 static_cast<double>(dealtDmg),
                 rank,
                 ShamanEarthwarden::THREAT_MULT_BASE,
-                coeffs.shamanThreatMultCap);
+                GetRuntimeCoefficients().shamanThreatMultCap);
             if (extraThreat > 0.0)
-                target->AddThreat(shaman, static_cast<float>(extraThreat), SPELL_SCHOOL_MASK_NATURE, GetSpellInfo()); // Unit.cpp:11369
+                target->AddThreat(shaman, static_cast<float>(extraThreat), SPELL_SCHOOL_MASK_NATURE, GetSpellInfo());
         }
 
         void Register() override
@@ -1353,13 +2827,6 @@ namespace Page4Talents
         }
     };
 
-    // 83224 - 地裂震荡光环 (-10% 攻速减益，与战士雷霆一击 spell_group 1059 互斥取高不叠加)
-    // Provenance:
-    //   - Thunder Clap ranks (6343/8198/8204/8205/11580/11581/25264/47501/47502): spell_ranks.sql:490,706-708,1168-1169,1835,2600-2601
-    //   - spell_group.sql:394-406 (group 1059 incl. 6343 Thunder Clap & 55095 Frost Fever)
-    //   - spell_group_stack_rules.sql:69 (1059, 3 = SPELL_GROUP_STACK_RULE_EXCLUSIVE_SAME_EFFECT)
-    //   - SpellMgr::AddSameEffectStackRuleSpellGroups (SpellMgr.cpp:777-819; Unit.cpp:6121,6149)
-    //   - DB 部署建议同步执行: INSERT INTO spell_group (id, spell_id) VALUES (1059, 83224);
     class spell_page4_shaman_earth_shatter_aura : public AuraScript
     {
         PrepareAuraScript(spell_page4_shaman_earth_shatter_aura);
@@ -1371,14 +2838,12 @@ namespace Page4Talents
                 return;
 
             int32 strongestExisting = 0;
-            Unit::AuraEffectList const& hasteAuras = target->GetAuraEffectsByType(SPELL_AURA_MOD_MELEE_HASTE);
-            for (AuraEffect const* other : hasteAuras)
+            for (AuraEffect const* other : target->GetAuraEffectsByType(SPELL_AURA_MOD_MELEE_HASTE))
             {
-                if (!other || other == aurEff || other->GetId() == Page4SpellIds::SHAMAN_EARTH_SHATTER)
+                if (!other || other == aurEff || other->GetId() == aurEff->GetId())
                     continue;
-                int32 const otherAmt = other->GetAmount();
-                if (otherAmt < strongestExisting)
-                    strongestExisting = otherAmt;
+                if (other->GetAmount() < strongestExisting)
+                    strongestExisting = other->GetAmount();
             }
 
             amount = ResolveAttackSpeedSlowExclusiveHighest(
@@ -1392,7 +2857,6 @@ namespace Page4Talents
         }
     };
 
-    // 83228 - 灵界精锐土元守护 (despawn old tracked summon BEFORE handle_immediate spawns the new one)
     class spell_page4_shaman_spirit_earth_elem : public SpellScript
     {
         PrepareSpellScript(spell_page4_shaman_spirit_earth_elem);
@@ -1404,8 +2868,6 @@ namespace Page4Talents
             if (!Page4EffectStateMgr::CheckEffectGuard(shaman, CLASS_SHAMAN, 710, rank))
                 return;
 
-            // Spell.cpp:4051 (BeforeCast) runs BEFORE 4243 (handle_immediate -> EffectSummonType -> IsSummonedBy).
-            // Despawning here cleans only previous instances and never kills the newly summoned elemental.
             Page4PlayerRuntimeState& state = sPage4EffectState->GetOrCreateState(shaman->GetGUID().GetCounter());
             sPage4EffectState->DespawnTrackedSummons(shaman, state.shamanEarthElemSummons);
         }
@@ -1413,6 +2875,960 @@ namespace Page4Talents
         void Register() override
         {
             BeforeCast += SpellCastFn(spell_page4_shaman_spirit_earth_elem::HandleBeforeCast);
+        }
+    };
+
+    // =========================================================================
+    // Batch-2 SpellScripts & AuraScripts: 1. Warrior · Gladiator
+    // =========================================================================
+
+    // 83322 - 盾牌冲锋
+    class spell_page4_warrior_shield_charge : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_warrior_shield_charge);
+
+        void HandleBeforeCast()
+        {
+            Player* warrior = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetExplTargetUnit();
+            if (!warrior || !target || warrior == target)
+                return;
+
+            if (warrior->GetDistance(target) >= 6.0f)
+            {
+                float x = 0.0f, y = 0.0f, z = 0.0f;
+                target->GetContactPoint(warrior, x, y, z);
+                warrior->GetMotionMaster()->MoveCharge(x, y, z, SPEED_CHARGE, EVENT_CHARGE, nullptr, true);
+            }
+        }
+
+        void HandleOnHit()
+        {
+            Player* warrior = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            if (!warrior)
+                return;
+
+            int32 const bonus = static_cast<int32>(std::lround(
+                std::max(0.0f, warrior->GetTotalAttackPowerValue(BASE_ATTACK)) * WarriorGladiator::SHIELD_CHARGE_AP_COEFF));
+            SetHitDamage(GetHitDamage() + bonus);
+
+            if (Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::WARRIOR_GLADIATOR_ONSLAUGHT))
+                warrior->CastSpell(warrior, Page4SpellIds::WARRIOR_GLADIATOR_ONSLAUGHT, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        }
+
+        void Register() override
+        {
+            BeforeCast += SpellCastFn(spell_page4_warrior_shield_charge::HandleBeforeCast);
+            OnHit += SpellHitFn(spell_page4_warrior_shield_charge::HandleOnHit);
+        }
+    };
+
+    // 83323 - 碎盾重击
+    class spell_page4_warrior_shieldbreaker_slam : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_warrior_shieldbreaker_slam);
+
+        void HandleOnHit()
+        {
+            Player* warrior = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetHitUnit();
+            uint8 r106 = 0;
+            if (!target || !Page4EffectStateMgr::CheckEffectGuard(warrior, CLASS_WARRIOR, 106, r106))
+                return;
+
+            double const coeff = (r106 >= 2) ? WarriorGladiator::SHIELDBREAKER_AP_COEFF[1] : WarriorGladiator::SHIELDBREAKER_AP_COEFF[0];
+            int32 const bonus = static_cast<int32>(std::lround(
+                std::max(0.0f, warrior->GetTotalAttackPowerValue(BASE_ATTACK)) * coeff));
+            SetHitDamage(GetHitDamage() + bonus);
+
+            if (Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::WARRIOR_SHATTERED_GUARD))
+                warrior->CastSpell(target, Page4SpellIds::WARRIOR_SHATTERED_GUARD, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        }
+
+        void Register() override
+        {
+            OnHit += SpellHitFn(spell_page4_warrior_shieldbreaker_slam::HandleOnHit);
+        }
+    };
+
+    // 83324 - 斯巴达战吼
+    class spell_page4_warrior_spartan_cry : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_warrior_spartan_cry);
+
+        void HandleAfterCast()
+        {
+            Player* warrior = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            if (!warrior)
+                return;
+            for (uint32 ssId : WARRIOR_SHIELD_SLAM_SPELL_IDS)
+                warrior->GetSpellHistory()->ResetCooldown(ssId, true);
+        }
+
+        void Register() override
+        {
+            AfterCast += SpellCastFn(spell_page4_warrior_spartan_cry::HandleAfterCast);
+        }
+    };
+
+    // 83325 - 决斗旌旗
+    class spell_page4_warrior_gladiator_banner : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_warrior_gladiator_banner);
+
+        void HandleAfterCast()
+        {
+            if (Player* warrior = GetCaster() ? GetCaster()->ToPlayer() : nullptr)
+                warrior->ModifyPower(POWER_RAGE, WarriorGladiator::BANNER_INITIAL_RAGE_INTERNAL);
+        }
+
+        void Register() override
+        {
+            AfterCast += SpellCastFn(spell_page4_warrior_gladiator_banner::HandleAfterCast);
+        }
+    };
+
+    // =========================================================================
+    // Batch-2 SpellScripts & AuraScripts: 2. Paladin · Inquisition
+    // =========================================================================
+
+    // 83421 - 圣光裁决箭
+    class spell_page4_paladin_verdict_bolt : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_paladin_verdict_bolt);
+
+        void HandleOnHit()
+        {
+            Player* paladin = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetHitUnit();
+            uint8 r201 = 0;
+            if (!target || !Page4EffectStateMgr::CheckEffectGuard(paladin, CLASS_PALADIN, 201, r201))
+                return;
+
+            double const sp = GetPaladinEffectiveHolySpellPower(paladin);
+            SetHitDamage(GetHitDamage() + static_cast<int32>(std::lround(sp * PaladinInquisition::VERDICT_BOLT_SP_COEFF)));
+
+            // Apply up to 3 stacks of 83425 Holy Brand
+            if (Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::PALADIN_HOLY_BRAND))
+                paladin->CastSpell(target, Page4SpellIds::PALADIN_HOLY_BRAND, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+
+            // Node 202: Radiant Bowstring Mana refund
+            uint8 r202 = 0;
+            if (Page4EffectStateMgr::CheckEffectGuard(paladin, CLASS_PALADIN, 202, r202)
+                && r202 <= PaladinInquisition::BOWSTRING_MANA_REFUND_PCT.size())
+            {
+                paladin->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(
+                    paladin->GetMaxPower(POWER_MANA) * PaladinInquisition::BOWSTRING_MANA_REFUND_PCT[r202 - 1])));
+            }
+
+            // Node 203: Prismatic Shard refraction
+            uint8 r203 = 0;
+            if (Page4EffectStateMgr::CheckEffectGuard(paladin, CLASS_PALADIN, 203, r203)
+                && r203 <= PaladinInquisition::PRISMATIC_SHARD_RATIO.size()
+                && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::PALADIN_PRISMATIC_SHARD)
+                && roll_chance_f(35.0f))
+            {
+                int32 const shardDmg = static_cast<int32>(std::lround(
+                    GetHitDamage() * PaladinInquisition::PRISMATIC_SHARD_RATIO[r203 - 1] * 0.5));
+                if (shardDmg > 0)
+                {
+                    CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                    args.AddSpellBP0(shardDmg);
+                    paladin->CastSpell(target, Page4SpellIds::PALADIN_PRISMATIC_SHARD, args);
+                }
+            }
+        }
+
+        void Register() override
+        {
+            OnHit += SpellHitFn(spell_page4_paladin_verdict_bolt::HandleOnHit);
+        }
+    };
+
+    // 83422 - 破晓圣枪
+    class spell_page4_paladin_dawnbreaker_lance : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_paladin_dawnbreaker_lance);
+
+        void HandleOnHit()
+        {
+            Player* paladin = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetHitUnit();
+            uint8 r206 = 0;
+            if (!target || !Page4EffectStateMgr::CheckEffectGuard(paladin, CLASS_PALADIN, 206, r206))
+                return;
+
+            double const sp = GetPaladinEffectiveHolySpellPower(paladin);
+            double const coeff = (r206 >= 2) ? PaladinInquisition::DAWNBREAKER_SP_COEFF[1] : PaladinInquisition::DAWNBREAKER_SP_COEFF[0];
+            int32 dmg = GetHitDamage() + static_cast<int32>(std::lround(sp * coeff));
+
+            if (Aura* brand = target->GetAura(Page4SpellIds::PALADIN_HOLY_BRAND, paladin->GetGUID()))
+            {
+                if (brand->GetStackAmount() >= 3)
+                {
+                    dmg = static_cast<int32>(std::lround(static_cast<double>(dmg) * (1.0 + PaladinInquisition::DAWNBREAKER_3STACK_DETONATE_MULT)));
+                    target->RemoveAura(brand);
+                }
+            }
+            SetHitDamage(dmg);
+
+            if (r206 >= 2)
+                paladin->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(paladin->GetMaxPower(POWER_MANA) * 0.04)));
+
+            // Node 208: Aegis of Conviction shield
+            uint8 r208 = 0;
+            if (Page4EffectStateMgr::CheckEffectGuard(paladin, CLASS_PALADIN, 208, r208)
+                && r208 <= PaladinInquisition::AEGIS_SHIELD_SP_COEFF.size()
+                && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::PALADIN_AEGIS_OF_LIGHT))
+            {
+                uint32 const nowMs = getMSTime();
+                Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(paladin->GetGUID().GetCounter());
+                if (getMSTimeDiff(st.paladinAegisLastMs, nowMs) >= PaladinInquisition::AEGIS_ICD_MS)
+                {
+                    st.paladinAegisLastMs = nowMs;
+                    int32 const absorb = static_cast<int32>(std::lround(std::min(
+                        sp * PaladinInquisition::AEGIS_SHIELD_SP_COEFF[r208 - 1],
+                        static_cast<double>(paladin->GetMaxHealth()) * PaladinInquisition::AEGIS_SHIELD_MAX_HP_CAP)));
+                    if (absorb > 0)
+                    {
+                        CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                        args.AddSpellBP0(absorb);
+                        paladin->CastSpell(paladin, Page4SpellIds::PALADIN_AEGIS_OF_LIGHT, args);
+                    }
+                }
+            }
+        }
+
+        void Register() override
+        {
+            OnHit += SpellHitFn(spell_page4_paladin_dawnbreaker_lance::HandleOnHit);
+        }
+    };
+
+    // 83423 - 天罚光炮
+    class spell_page4_paladin_heavens_bombardment : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_paladin_heavens_bombardment);
+
+        void FilterTargets(std::list<WorldObject*>& targets)
+        {
+            if (targets.size() > 5)
+                targets.resize(5);
+        }
+
+        void HandleOnHit()
+        {
+            Player* paladin = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            if (!paladin)
+                return;
+            double const sp = GetPaladinEffectiveHolySpellPower(paladin);
+            SetHitDamage(GetHitDamage() + static_cast<int32>(std::lround(sp * PaladinInquisition::BOMBARDMENT_SP_COEFF)));
+        }
+
+        void Register() override
+        {
+            OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_page4_paladin_heavens_bombardment::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
+            OnHit += SpellHitFn(spell_page4_paladin_heavens_bombardment::HandleOnHit);
+        }
+    };
+
+    // 83424 - 大审判官形态 (SpellScript + AuraScript pair)
+    class spell_page4_paladin_inquisitor_ascendance : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_paladin_inquisitor_ascendance);
+
+        void HandleAfterCast()
+        {
+            Player* paladin = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            if (!paladin)
+                return;
+            paladin->GetSpellHistory()->ResetCooldown(Page4SpellIds::PALADIN_DAWNBREAKER_LANCE, true);
+            for (uint32 exoId : PALADIN_EXORCISM_SPELL_IDS)
+                paladin->GetSpellHistory()->ResetCooldown(exoId, true);
+        }
+
+        void Register() override
+        {
+            AfterCast += SpellCastFn(spell_page4_paladin_inquisitor_ascendance::HandleAfterCast);
+        }
+    };
+
+    class spell_page4_paladin_inquisitor_ascendance_aura : public AuraScript
+    {
+        PrepareAuraScript(spell_page4_paladin_inquisitor_ascendance_aura);
+
+        void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+        {
+            if (GetTargetApplication()->GetRemoveMode() == AURA_REMOVE_BY_EXPIRE)
+            {
+                if (Unit* owner = GetTarget())
+                {
+                    if (owner->IsAlive() && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::PALADIN_RADIANT_OVERLOAD))
+                        owner->CastSpell(owner, Page4SpellIds::PALADIN_RADIANT_OVERLOAD, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                }
+            }
+        }
+
+        void Register() override
+        {
+            AfterEffectRemove += AuraEffectRemoveFn(spell_page4_paladin_inquisitor_ascendance_aura::HandleRemove, EFFECT_1, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        }
+    };
+
+    // =========================================================================
+    // Batch-2 SpellScripts & AuraScripts: 3. Hunter · Beastmaster Ranger
+    // =========================================================================
+
+    // 83522 - 侧翼打击
+    class spell_page4_hunter_flanking_strike : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_hunter_flanking_strike);
+
+        void HandleOnHit()
+        {
+            Player* hunter = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetHitUnit();
+            if (!hunter || !target)
+                return;
+
+            double const ap = std::max(0.0f, hunter->GetTotalAttackPowerValue(BASE_ATTACK));
+            SetHitDamage(GetHitDamage() + static_cast<int32>(std::lround(ap * HunterBeastmaster::FLANKING_AP_COEFF)));
+
+            if (Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::HUNTER_BEAST_SYNERGY))
+            {
+                hunter->CastSpell(hunter, Page4SpellIds::HUNTER_BEAST_SYNERGY, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                if (Pet* pet = hunter->GetPet())
+                {
+                    if (pet->IsAlive())
+                    {
+                        hunter->CastSpell(pet, Page4SpellIds::HUNTER_BEAST_SYNERGY, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                        if (pet->GetAI() && pet->IsValidAttackTarget(target))
+                            pet->GetAI()->AttackStart(target);
+                    }
+                }
+            }
+
+            uint8 r302 = 0;
+            if (Page4EffectStateMgr::CheckEffectGuard(hunter, CLASS_HUNTER, 302, r302)
+                && r302 <= HunterBeastmaster::FERAL_SYNERGY_HEAL_PCT.size())
+            {
+                double const pct = HunterBeastmaster::FERAL_SYNERGY_HEAL_PCT[r302 - 1];
+                hunter->ModifyHealth(static_cast<int32>(std::lround(hunter->GetMaxHealth() * pct)));
+                if (Pet* pet = hunter->GetPet())
+                    if (pet->IsAlive())
+                        pet->ModifyHealth(static_cast<int32>(std::lround(pet->GetMaxHealth() * pct)));
+            }
+        }
+
+        void Register() override
+        {
+            OnHit += SpellHitFn(spell_page4_hunter_flanking_strike::HandleOnHit);
+        }
+    };
+
+    // 83523 - 荒野旋斩
+    class spell_page4_hunter_wild_cleave : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_hunter_wild_cleave);
+
+        void FilterTargets(std::list<WorldObject*>& targets)
+        {
+            if (targets.size() > 4)
+                targets.resize(4);
+        }
+
+        void HandleOnHit()
+        {
+            Player* hunter = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            uint8 r306 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(hunter, CLASS_HUNTER, 306, r306))
+                return;
+
+            double const coeff = (r306 >= 2) ? HunterBeastmaster::WILD_CLEAVE_AP_COEFF[1] : HunterBeastmaster::WILD_CLEAVE_AP_COEFF[0];
+            SetHitDamage(GetHitDamage() + static_cast<int32>(std::lround(
+                std::max(0.0f, hunter->GetTotalAttackPowerValue(BASE_ATTACK)) * coeff)));
+        }
+
+        void HandleAfterCast()
+        {
+            Player* hunter = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            uint8 r306 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(hunter, CLASS_HUNTER, 306, r306))
+                return;
+
+            if (Pet* pet = hunter->GetPet())
+            {
+                if (pet->IsAlive())
+                {
+                    double const healPct = (r306 >= 2) ? HunterBeastmaster::WILD_CLEAVE_PET_HEAL_PCT[1] : HunterBeastmaster::WILD_CLEAVE_PET_HEAL_PCT[0];
+                    pet->ModifyHealth(static_cast<int32>(std::lround(pet->GetMaxHealth() * healPct)));
+                }
+            }
+        }
+
+        void Register() override
+        {
+            OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_page4_hunter_wild_cleave::FilterTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENEMY);
+            OnHit += SpellHitFn(spell_page4_hunter_wild_cleave::HandleOnHit);
+            AfterCast += SpellCastFn(spell_page4_hunter_wild_cleave::HandleAfterCast);
+        }
+    };
+
+    // 83524 - 雷克萨战嚎
+    class spell_page4_hunter_moknathal_roar : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_hunter_moknathal_roar);
+
+        void HandleAfterCast()
+        {
+            Player* hunter = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            if (!hunter)
+                return;
+
+            hunter->GetSpellHistory()->ResetCooldown(Page4SpellIds::HUNTER_FLANKING_STRIKE, true);
+            hunter->GetSpellHistory()->ResetCooldown(HUNTER_KILL_COMMAND_SPELL_ID, true);
+            if (Pet* pet = hunter->GetPet())
+            {
+                if (pet->IsAlive() && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::HUNTER_BEAST_SYNERGY))
+                    hunter->CastSpell(pet, Page4SpellIds::HUNTER_BEAST_SYNERGY, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+            }
+        }
+
+        void Register() override
+        {
+            AfterCast += SpellCastFn(spell_page4_hunter_moknathal_roar::HandleAfterCast);
+        }
+    };
+
+    // 83525 - 荒野奔袭
+    class spell_page4_hunter_wild_stampede : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_hunter_wild_stampede);
+
+        void HandleBeforeCast()
+        {
+            Player* hunter = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetExplTargetUnit();
+            if (!hunter || !target || hunter == target)
+                return;
+
+            if (hunter->GetDistance(target) >= 6.0f)
+            {
+                float x = 0.0f, y = 0.0f, z = 0.0f;
+                target->GetContactPoint(hunter, x, y, z);
+                hunter->GetMotionMaster()->MoveCharge(x, y, z, SPEED_CHARGE, EVENT_CHARGE, nullptr, true);
+            }
+        }
+
+        void HandleOnHit()
+        {
+            Player* hunter = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            if (!hunter)
+                return;
+
+            SetHitDamage(GetHitDamage() + static_cast<int32>(std::lround(
+                std::max(0.0f, hunter->GetTotalAttackPowerValue(BASE_ATTACK)) * HunterBeastmaster::STAMPEDE_AP_COEFF)));
+
+            if (Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::HUNTER_BEAST_SYNERGY))
+                hunter->CastSpell(hunter, Page4SpellIds::HUNTER_BEAST_SYNERGY, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        }
+
+        void Register() override
+        {
+            BeforeCast += SpellCastFn(spell_page4_hunter_wild_stampede::HandleBeforeCast);
+            OnHit += SpellHitFn(spell_page4_hunter_wild_stampede::HandleOnHit);
+        }
+    };
+
+    // =========================================================================
+    // Batch-2 SpellScripts & AuraScripts: 4. Rogue · Blade-Dancer Tank
+    // =========================================================================
+
+    // 83623 - 剑幕护盾 (AuraScript calculates dynamic AP absorb capped at 22%/12% MaxHP)
+    class spell_page4_rogue_blade_ward : public AuraScript
+    {
+        PrepareAuraScript(spell_page4_rogue_blade_ward);
+
+        void CalculateAmount(AuraEffect const* /*aurEff*/, int32& amount, bool& /*canBeRecalculated*/)
+        {
+            Player* rogue = GetUnitOwner() ? GetUnitOwner()->ToPlayer() : nullptr;
+            uint8 r405 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(rogue, CLASS_ROGUE, 405, r405))
+            {
+                amount = 0;
+                return;
+            }
+
+            double const coeff = r405 <= RogueBladeDancer::BLADE_WARD_AP_COEFF.size()
+                ? RogueBladeDancer::BLADE_WARD_AP_COEFF[r405 - 1]
+                : RogueBladeDancer::BLADE_WARD_AP_COEFF[0];
+            double const raw = 380.0 + std::max(0.0f, rogue->GetTotalAttackPowerValue(BASE_ATTACK)) * coeff;
+            bool const isPvp = (rogue->FindMap() && rogue->FindMap()->IsBattlegroundOrArena()) || rogue->IsPvP();
+            double const cap = static_cast<double>(rogue->GetMaxHealth())
+                * (isPvp ? RogueBladeDancer::BLADE_WARD_MAX_HP_CAP_PVP : RogueBladeDancer::BLADE_WARD_MAX_HP_CAP_PVE);
+            amount = static_cast<int32>(std::lround(std::min(raw, cap)));
+        }
+
+        void Register() override
+        {
+            DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_page4_rogue_blade_ward::CalculateAmount, EFFECT_0, SPELL_AURA_SCHOOL_ABSORB);
+        }
+    };
+
+    // 83625 - 赤红剑域
+    class spell_page4_rogue_crimson_domain : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_rogue_crimson_domain);
+
+        void HandleAfterCast()
+        {
+            Player* rogue = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            uint8 r410 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(rogue, CLASS_ROGUE, 410, r410))
+                return;
+
+            bool const isPvp = (rogue->FindMap() && rogue->FindMap()->IsBattlegroundOrArena()) || rogue->IsPvP();
+            double const pct = isPvp ? RogueBladeDancer::CRIMSON_DOMAIN_INSTANT_HEAL_PVP : RogueBladeDancer::CRIMSON_DOMAIN_INSTANT_HEAL_PVE;
+            rogue->ModifyHealth(static_cast<int32>(std::lround(rogue->GetMaxHealth() * pct)));
+
+            if (Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::ROGUE_RAZOR_TEMPEST))
+                rogue->CastSpell(rogue, Page4SpellIds::ROGUE_RAZOR_TEMPEST, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        }
+
+        void Register() override
+        {
+            AfterCast += SpellCastFn(spell_page4_rogue_crimson_domain::HandleAfterCast);
+        }
+    };
+
+    // 83626 - 影刃风暴 (AoE threat + -10% melee haste slow exclusive with Thunder Clap)
+    class spell_page4_rogue_razor_tempest : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_rogue_razor_tempest);
+
+        void FilterTargets(std::list<WorldObject*>& targets)
+        {
+            if (targets.size() > 6)
+                targets.resize(6);
+        }
+
+        void HandleOnHit()
+        {
+            Player* rogue = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            if (!rogue)
+                return;
+            double const ap = std::max(0.0f, rogue->GetTotalAttackPowerValue(BASE_ATTACK));
+            SetHitDamage(static_cast<int32>(std::lround((200.0 + ap * 0.28) * RogueBladeDancer::TANK_DPS_KEEP_MULT)));
+        }
+
+        void HandleAfterHit()
+        {
+            Player* rogue = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetHitUnit();
+            uint8 r404 = 0;
+            if (!target || target->IsPlayer() || !Page4EffectStateMgr::CheckEffectGuard(rogue, CLASS_ROGUE, 404, r404))
+                return;
+
+            int32 const dealt = std::max(1, GetHitDamage());
+            double const extraThreat = ComputeEarthShatterExtraThreat(
+                static_cast<double>(dealt) * 2.5, r404, RogueBladeDancer::THREAT_MULT_BASE, RogueBladeDancer::THREAT_MULT_CAP);
+            target->AddThreat(rogue, static_cast<float>(std::max(450.0, extraThreat)), SPELL_SCHOOL_MASK_NORMAL, GetSpellInfo());
+        }
+
+        void Register() override
+        {
+            OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_page4_rogue_razor_tempest::FilterTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENEMY);
+            OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_page4_rogue_razor_tempest::FilterTargets, EFFECT_1, TARGET_UNIT_SRC_AREA_ENEMY);
+            OnHit += SpellHitFn(spell_page4_rogue_razor_tempest::HandleOnHit);
+            AfterHit += SpellHitFn(spell_page4_rogue_razor_tempest::HandleAfterHit);
+        }
+    };
+
+    // =========================================================================
+    // Batch-2 SpellScripts & AuraScripts: 5. Priest · Seraphim
+    // =========================================================================
+
+    // 83722 - 炽天圣枪
+    class spell_page4_priest_seraphic_spear : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_priest_seraphic_spear);
+
+        void HandleOnHit()
+        {
+            Player* priest = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetHitUnit();
+            uint8 r501 = 0;
+            if (!target || !Page4EffectStateMgr::CheckEffectGuard(priest, CLASS_PRIEST, 501, r501))
+                return;
+
+            double const sp = GetPriestEffectiveHolySpellPower(priest);
+            int32 dmg = GetHitDamage() + static_cast<int32>(std::lround(sp * PriestSeraphim::SERAPHIC_SPEAR_SP_COEFF));
+
+            bool hasHolyFire = false;
+            for (uint32 hfId : PRIEST_HOLY_FIRE_SPELL_IDS)
+            {
+                if (target->HasAura(hfId, priest->GetGUID()))
+                {
+                    hasHolyFire = true;
+                    break;
+                }
+            }
+            if (hasHolyFire)
+                dmg = static_cast<int32>(std::lround(static_cast<double>(dmg) * (1.0 + PriestSeraphim::SERAPHIC_SPEAR_HF_BURST_MULT)));
+
+            // Node 508: Mark of Sanctity execute below 35% HP
+            uint8 r508 = 0;
+            if (target->GetHealthPct() <= 35.0f
+                && Page4EffectStateMgr::CheckEffectGuard(priest, CLASS_PRIEST, 508, r508)
+                && r508 <= PriestSeraphim::SANCTITY_EXECUTE_BONUS.size())
+            {
+                dmg = static_cast<int32>(std::lround(static_cast<double>(dmg) * (1.0 + PriestSeraphim::SANCTITY_EXECUTE_BONUS[r508 - 1])));
+            }
+
+            SetHitDamage(dmg);
+
+            // Node 507: Surge of Radiance proc
+            uint8 r507 = 0;
+            if (Page4EffectStateMgr::CheckEffectGuard(priest, CLASS_PRIEST, 507, r507)
+                && r507 <= PriestSeraphim::SURGE_PROC_CHANCE.size()
+                && roll_chance_f(static_cast<float>(PriestSeraphim::SURGE_PROC_CHANCE[r507 - 1] * 100.0)))
+            {
+                sPage4EffectState->GetOrCreateState(priest->GetGUID().GetCounter()).priestSurgeReady = true;
+            }
+        }
+
+        void Register() override
+        {
+            OnHit += SpellHitFn(spell_page4_priest_seraphic_spear::HandleOnHit);
+        }
+    };
+
+    // 83723 - 圣罚新星
+    class spell_page4_priest_chastise_nova : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_priest_chastise_nova);
+
+        void FilterTargets(std::list<WorldObject*>& targets)
+        {
+            if (targets.size() > 5)
+                targets.resize(5);
+        }
+
+        void HandleOnHit()
+        {
+            Player* priest = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            uint8 r506 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(priest, CLASS_PRIEST, 506, r506))
+                return;
+
+            double const coeff = (r506 >= 2) ? PriestSeraphim::CHASTISE_NOVA_SP_COEFF[1] : PriestSeraphim::CHASTISE_NOVA_SP_COEFF[0];
+            SetHitDamage(GetHitDamage() + static_cast<int32>(std::lround(GetPriestEffectiveHolySpellPower(priest) * coeff)));
+        }
+
+        void Register() override
+        {
+            OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_page4_priest_chastise_nova::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
+            OnHit += SpellHitFn(spell_page4_priest_chastise_nova::HandleOnHit);
+        }
+    };
+
+    // 83724 - 六翼炽天使
+    class spell_page4_priest_six_winged_seraphim : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_priest_six_winged_seraphim);
+
+        void HandleAfterCast()
+        {
+            if (Player* priest = GetCaster() ? GetCaster()->ToPlayer() : nullptr)
+                priest->GetSpellHistory()->ResetCooldown(Page4SpellIds::PRIEST_SERAPHIC_SPEAR, true);
+        }
+
+        void Register() override
+        {
+            AfterCast += SpellCastFn(spell_page4_priest_six_winged_seraphim::HandleAfterCast);
+        }
+    };
+
+    // 83725 - 圣焰天降
+    class spell_page4_priest_pillar_of_flame : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_priest_pillar_of_flame);
+
+        void HandleOnHit()
+        {
+            Player* priest = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetHitUnit();
+            uint8 r510 = 0;
+            if (!target || !Page4EffectStateMgr::CheckEffectGuard(priest, CLASS_PRIEST, 510, r510))
+                return;
+
+            SetHitDamage(GetHitDamage() + static_cast<int32>(std::lround(
+                GetPriestEffectiveHolySpellPower(priest) * PriestSeraphim::PILLAR_SP_COEFF)));
+
+            priest->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(
+                priest->GetMaxPower(POWER_MANA) * PriestSeraphim::PILLAR_MANA_RESTORE_PCT)));
+
+            if (Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::PRIEST_SACRED_FLAME_SEAR))
+                priest->CastSpell(target, Page4SpellIds::PRIEST_SACRED_FLAME_SEAR, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+        }
+
+        void Register() override
+        {
+            OnHit += SpellHitFn(spell_page4_priest_pillar_of_flame::HandleOnHit);
+        }
+    };
+
+    // =========================================================================
+    // Batch-2 SpellScripts & AuraScripts: 9. Warlock · Dark Apotheosis
+    // =========================================================================
+
+    // 83823 - 魔爪顺劈 (Shadow cleave + high threat + -10% slow exclusive with Thunder Clap)
+    class spell_page4_warlock_demonic_slash : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_warlock_demonic_slash);
+
+        void FilterTargets(std::list<WorldObject*>& targets)
+        {
+            if (targets.size() > 5)
+                targets.resize(5);
+        }
+
+        void HandleOnHit()
+        {
+            Player* warlock = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            if (!warlock)
+                return;
+            double const sp = std::max(0, warlock->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW));
+            SetHitDamage(static_cast<int32>(std::lround(260.0 + sp * WarlockApotheosis::DEMONIC_SLASH_SP_COEFF)));
+        }
+
+        void HandleAfterHit()
+        {
+            Player* warlock = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetHitUnit();
+            if (!warlock || !target || target->IsPlayer())
+                return;
+
+            uint8 const r904 = sPage4TalentLedger->GetActiveNodeRank(warlock, 904);
+            double extraMult = 1.0;
+            if (r904 > 0 && r904 <= WarlockApotheosis::NETHERFIRE_EXTRA_THREAT.size())
+                extraMult += WarlockApotheosis::NETHERFIRE_EXTRA_THREAT[r904 - 1];
+            target->AddThreat(warlock, static_cast<float>(std::max(1, GetHitDamage()) * 1.8 * extraMult), SPELL_SCHOOL_MASK_SHADOW, GetSpellInfo());
+        }
+
+        void HandleAfterCast()
+        {
+            Player* warlock = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            if (!warlock)
+                return;
+
+            uint32 const guidLow = warlock->GetGUID().GetCounter();
+            Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
+
+            // Node 908: Every 3rd Demonic Slash grants Demonscale Barrier absorb micro-ward
+            uint8 r908 = 0;
+            if (Page4EffectStateMgr::CheckEffectGuard(warlock, CLASS_WARLOCK, 908, r908)
+                && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::WARLOCK_DEMONSCALE_BARRIER))
+            {
+                ++st.warlockSlashCastCount;
+                if (st.warlockSlashCastCount >= 3)
+                {
+                    st.warlockSlashCastCount = 0;
+                    double const sp = std::max(0, warlock->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW));
+                    int32 const absorb = static_cast<int32>(std::lround(sp * (r908 >= 2 ? 0.55 : 0.30)));
+                    if (absorb > 0)
+                    {
+                        CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                        args.AddSpellBP0(absorb);
+                        warlock->CastSpell(warlock, Page4SpellIds::WARLOCK_DEMONSCALE_BARRIER, args);
+                    }
+                }
+            }
+        }
+
+        void Register() override
+        {
+            OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_page4_warlock_demonic_slash::FilterTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENEMY);
+            OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_page4_warlock_demonic_slash::FilterTargets, EFFECT_1, TARGET_UNIT_SRC_AREA_ENEMY);
+            OnHit += SpellHitFn(spell_page4_warlock_demonic_slash::HandleOnHit);
+            AfterHit += SpellHitFn(spell_page4_warlock_demonic_slash::HandleAfterHit);
+            AfterCast += SpellCastFn(spell_page4_warlock_demonic_slash::HandleAfterCast);
+        }
+    };
+
+    // 83824 - 邪能魂盾
+    class spell_page4_warlock_fel_soul_ward : public AuraScript
+    {
+        PrepareAuraScript(spell_page4_warlock_fel_soul_ward);
+
+        void CalculateAmount(AuraEffect const* /*aurEff*/, int32& amount, bool& /*canBeRecalculated*/)
+        {
+            Player* warlock = GetUnitOwner() ? GetUnitOwner()->ToPlayer() : nullptr;
+            uint8 r906 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(warlock, CLASS_WARLOCK, 906, r906))
+            {
+                amount = 0;
+                return;
+            }
+
+            double const coeff = (r906 >= 2) ? WarlockApotheosis::FEL_WARD_SP_COEFF[1] : WarlockApotheosis::FEL_WARD_SP_COEFF[0];
+            double const raw = 450.0 + std::max(0, warlock->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW)) * coeff;
+            bool const isPvp = (warlock->FindMap() && warlock->FindMap()->IsBattlegroundOrArena()) || warlock->IsPvP();
+            double const cap = static_cast<double>(warlock->GetMaxHealth())
+                * (isPvp ? WarlockApotheosis::FEL_WARD_MAX_HP_CAP_PVP : WarlockApotheosis::FEL_WARD_MAX_HP_CAP_PVE);
+            amount = static_cast<int32>(std::lround(std::min(raw, cap)));
+        }
+
+        void Register() override
+        {
+            DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_page4_warlock_fel_soul_ward::CalculateAmount, EFFECT_0, SPELL_AURA_SCHOOL_ABSORB);
+        }
+    };
+
+    // 83826 - 虚空领主盟约
+    class spell_page4_warlock_voidlord_pact : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_warlock_voidlord_pact);
+
+        void HandleAfterCast()
+        {
+            Player* warlock = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            uint8 r910 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(warlock, CLASS_WARLOCK, 910, r910))
+                return;
+
+            bool const isPvp = (warlock->FindMap() && warlock->FindMap()->IsBattlegroundOrArena()) || warlock->IsPvP();
+            double const pct = isPvp ? WarlockApotheosis::VOIDLORD_INSTANT_HEAL_PVP : WarlockApotheosis::VOIDLORD_INSTANT_HEAL_PVE;
+            warlock->ModifyHealth(static_cast<int32>(std::lround(warlock->GetMaxHealth() * pct)));
+        }
+
+        void Register() override
+        {
+            AfterCast += SpellCastFn(spell_page4_warlock_voidlord_pact::HandleAfterCast);
+        }
+    };
+
+    // =========================================================================
+    // Batch-2 SpellScripts & AuraScripts: 11. Druid · Grovekeeper
+    // =========================================================================
+
+    // 84121 - 呼唤远古树卫
+    class spell_page4_druid_call_ancient_grove : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_druid_call_ancient_grove);
+
+        void HandleBeforeCast()
+        {
+            Player* druid = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            uint8 r1101 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(druid, CLASS_DRUID, 1101, r1101))
+                return;
+
+            // Normally allow 1 active Ancient Treant (trim to 0 before spawning 1);
+            // during Avatar of Nordrassil (84123) allow up to 2 active Ancient Treants (trim to 1 before spawning 1).
+            std::size_t const keepBeforeSpawn = druid->HasAura(Page4SpellIds::DRUID_AVATAR_NORDRASSIL) ? 1 : 0;
+            sPage4EffectState->TrimAncientTreantsToCap(druid, keepBeforeSpawn);
+        }
+
+        void Register() override
+        {
+            BeforeCast += SpellCastFn(spell_page4_druid_call_ancient_grove::HandleBeforeCast);
+        }
+    };
+
+    // 84122 - 爆裂荆棘
+    class spell_page4_druid_explosive_brambles : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_druid_explosive_brambles);
+
+        void FilterTargets(std::list<WorldObject*>& targets)
+        {
+            if (targets.size() > 5)
+                targets.resize(5);
+        }
+
+        void HandleOnHit()
+        {
+            Player* druid = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            Unit* target = GetHitUnit();
+            uint8 r1106 = 0;
+            if (!target || !Page4EffectStateMgr::CheckEffectGuard(druid, CLASS_DRUID, 1106, r1106))
+                return;
+
+            double const sp = std::max(0, druid->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_NATURE));
+            double const coeff = (r1106 >= 2) ? DruidGrovekeeper::EXPLOSIVE_BRAMBLES_SP_COEFF[1] : DruidGrovekeeper::EXPLOSIVE_BRAMBLES_SP_COEFF[0];
+            int32 dmg = GetHitDamage() + static_cast<int32>(std::lround(sp * coeff));
+
+            if (r1106 >= 2)
+            {
+                for (uint32 isId : DRUID_INSECT_SWARM_SPELL_IDS)
+                {
+                    if (target->HasAura(isId, druid->GetGUID()))
+                    {
+                        dmg = static_cast<int32>(std::lround(dmg * 1.15));
+                        break;
+                    }
+                }
+            }
+            SetHitDamage(dmg);
+        }
+
+        void HandleAfterCast()
+        {
+            Player* druid = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            uint8 r1108 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(druid, CLASS_DRUID, 1108, r1108)
+                || r1108 > DruidGrovekeeper::VERDANT_SAP_HEAL_SP_COEFF.size()
+                || !Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DRUID_VERDANT_SAP))
+                return;
+
+            uint32 const nowMs = getMSTime();
+            Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(druid->GetGUID().GetCounter());
+            if (getMSTimeDiff(st.druidVerdantSapLastMs, nowMs) < DruidGrovekeeper::VERDANT_SAP_ICD_MS)
+                return;
+            st.druidVerdantSapLastMs = nowMs;
+
+            double const sp = std::max(0, druid->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_NATURE));
+            int32 const sapHeal = static_cast<int32>(std::lround(sp * DruidGrovekeeper::VERDANT_SAP_HEAL_SP_COEFF[r1108 - 1]));
+            if (sapHeal > 0)
+            {
+                CastSpellExtraArgs hArgs(TRIGGERED_FULL_MASK);
+                hArgs.AddSpellBP0(sapHeal);
+                druid->CastSpell(druid, Page4SpellIds::DRUID_VERDANT_SAP, hArgs);
+            }
+        }
+
+        void Register() override
+        {
+            OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_page4_druid_explosive_brambles::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
+            OnHit += SpellHitFn(spell_page4_druid_explosive_brambles::HandleOnHit);
+            AfterCast += SpellCastFn(spell_page4_druid_explosive_brambles::HandleAfterCast);
+        }
+    };
+
+    // 84123 - 世界树化身
+    class spell_page4_druid_avatar_nordrassil : public SpellScript
+    {
+        PrepareSpellScript(spell_page4_druid_avatar_nordrassil);
+
+        void HandleAfterCast()
+        {
+            Player* druid = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
+            uint8 r1109 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(druid, CLASS_DRUID, 1109, r1109))
+                return;
+
+            druid->GetSpellHistory()->ResetCooldown(Page4SpellIds::DRUID_CALL_ANCIENT_GROVE, true);
+            if (Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DRUID_CALL_ANCIENT_GROVE))
+            {
+                sPage4EffectState->TrimAncientTreantsToCap(druid, 1);
+                druid->CastSpell(druid, Page4SpellIds::DRUID_CALL_ANCIENT_GROVE, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+            }
+        }
+
+        void Register() override
+        {
+            AfterCast += SpellCastFn(spell_page4_druid_avatar_nordrassil::HandleAfterCast);
         }
     };
 }
@@ -1423,6 +3839,7 @@ void AddSC_mod_page4_talent_effects()
 
     new Page4TalentUnitScript();
 
+    // Batch 1 (Mage / DK / Shaman)
     RegisterSpellScript(spell_page4_mage_timeweaver_proc);
     RegisterSpellScript(spell_page4_mage_time_beacon);
 
@@ -1437,4 +3854,43 @@ void AddSC_mod_page4_talent_effects()
         spell_page4_shaman_earth_shatter,
         spell_page4_shaman_earth_shatter_aura);
     RegisterSpellScript(spell_page4_shaman_spirit_earth_elem);
+
+    // Batch 2 (Warrior / Paladin / Hunter / Rogue / Priest / Warlock / Druid)
+    RegisterSpellScript(spell_page4_warrior_shield_charge);
+    RegisterSpellScript(spell_page4_warrior_shieldbreaker_slam);
+    RegisterSpellScript(spell_page4_warrior_spartan_cry);
+    RegisterSpellScript(spell_page4_warrior_gladiator_banner);
+
+    RegisterSpellScript(spell_page4_paladin_verdict_bolt);
+    RegisterSpellScript(spell_page4_paladin_dawnbreaker_lance);
+    RegisterSpellScript(spell_page4_paladin_heavens_bombardment);
+    RegisterSpellAndAuraScriptPair(
+        spell_page4_paladin_inquisitor_ascendance,
+        spell_page4_paladin_inquisitor_ascendance_aura);
+
+    RegisterSpellScript(spell_page4_hunter_flanking_strike);
+    RegisterSpellScript(spell_page4_hunter_wild_cleave);
+    RegisterSpellScript(spell_page4_hunter_moknathal_roar);
+    RegisterSpellScript(spell_page4_hunter_wild_stampede);
+
+    RegisterSpellScript(spell_page4_rogue_blade_ward);
+    RegisterSpellScript(spell_page4_rogue_crimson_domain);
+    RegisterSpellAndAuraScriptPair(
+        spell_page4_rogue_razor_tempest,
+        spell_page4_shaman_earth_shatter_aura);
+
+    RegisterSpellScript(spell_page4_priest_seraphic_spear);
+    RegisterSpellScript(spell_page4_priest_chastise_nova);
+    RegisterSpellScript(spell_page4_priest_six_winged_seraphim);
+    RegisterSpellScript(spell_page4_priest_pillar_of_flame);
+
+    RegisterSpellAndAuraScriptPair(
+        spell_page4_warlock_demonic_slash,
+        spell_page4_shaman_earth_shatter_aura);
+    RegisterSpellScript(spell_page4_warlock_fel_soul_ward);
+    RegisterSpellScript(spell_page4_warlock_voidlord_pact);
+
+    RegisterSpellScript(spell_page4_druid_call_ancient_grove);
+    RegisterSpellScript(spell_page4_druid_explosive_brambles);
+    RegisterSpellScript(spell_page4_druid_avatar_nordrassil);
 }

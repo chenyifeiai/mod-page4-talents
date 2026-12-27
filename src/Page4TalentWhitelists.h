@@ -341,6 +341,177 @@ namespace Page4Talents
         "Mage AM NPC variants 31751/32224 must not appear in conversion whitelist");
     static_assert(!IsMageHealConvSpell(5143) && !IsMageHealConvSpell(42846),
         "Mage AM parent channeling spells 5143/42846 must not appear in conversion whitelist");
+
+    // =========================================================================
+    // Batch-2 All-7-Remaining-Classes Verified Exact Player Spell Whitelists
+    // (All IDs verified from live Spell.dbc + acore_world.spell_ranks)
+    // =========================================================================
+
+    // ---- 1. Warrior · Gladiator ----
+    inline constexpr std::array<std::uint32_t, 8> WARRIOR_SHIELD_SLAM_SPELL_IDS = {
+        23922, 23923, 23924, 23925, 25258, 30356, 47487, 47488
+    };
+    inline constexpr std::array<std::uint32_t, 9> WARRIOR_REVENGE_SPELL_IDS = {
+        6572, 6574, 7379, 11600, 11601, 25269, 25288, 30357, 57823
+    };
+    inline constexpr std::array<std::uint32_t, 5> WARRIOR_DEVASTATE_SPELL_IDS = {
+        20243, 30016, 30022, 47497, 47498
+    };
+    inline constexpr std::array<std::uint32_t, 13> WARRIOR_HEROIC_STRIKE_SPELL_IDS = {
+        78, 284, 285, 1608, 11564, 11565, 11566, 11567, 25286, 29707, 30324, 47449, 47450
+    };
+    inline constexpr std::array<std::uint32_t, 9> WARRIOR_THUNDER_CLAP_SPELL_IDS = {
+        6343, 8198, 8204, 8205, 11580, 11581, 25264, 47501, 47502
+    };
+    inline constexpr std::uint32_t WARRIOR_SHOCKWAVE_SPELL_ID = 46968;
+
+    // ---- 2. Paladin · Inquisition ----
+    inline constexpr std::array<std::uint32_t, 3> PALADIN_JUDGEMENT_SPELL_IDS = {
+        20271, 53407, 53408
+    };
+    inline constexpr std::array<std::uint32_t, 9> PALADIN_EXORCISM_SPELL_IDS = {
+        879, 5614, 5615, 10312, 10313, 10314, 27138, 48800, 48801
+    };
+    inline constexpr std::array<std::uint32_t, 14> PALADIN_HOLY_SHOCK_DMG_SPELL_IDS = {
+        20473, 20929, 20930, 25902, 25911, 25912, 27174, 27176, 33072, 33073, 48822, 48823, 48824, 48825
+    };
+    inline constexpr std::array<std::uint32_t, 6> PALADIN_HAMMER_OF_WRATH_SPELL_IDS = {
+        24239, 24274, 24275, 27180, 48805, 48806
+    };
+    inline constexpr std::array<std::uint32_t, 2> PALADIN_MELEE_SIGNATURE_SPELL_IDS = {
+        35395, 53385
+    };
+    inline constexpr std::uint32_t PALADIN_SACRED_SHIELD_SPELL_ID = 53601;
+    inline constexpr std::uint32_t PALADIN_RIGHTEOUS_FURY_SPELL_ID = 25780;
+
+    // ---- 3. Hunter · Beastmaster Ranger ----
+    inline constexpr std::array<std::uint32_t, 11> HUNTER_RAPTOR_STRIKE_SPELL_IDS = {
+        2973, 14260, 14261, 14262, 14263, 14264, 14265, 14266, 27014, 48995, 48996
+    };
+    inline constexpr std::array<std::uint32_t, 6> HUNTER_MONGOOSE_BITE_SPELL_IDS = {
+        1495, 14269, 14270, 14271, 36916, 53339
+    };
+    inline constexpr std::uint32_t HUNTER_WING_CLIP_SPELL_ID = 2974;
+    inline constexpr std::uint32_t HUNTER_KILL_COMMAND_SPELL_ID = 34026;
+    inline constexpr std::uint32_t HUNTER_DETERRENCE_SPELL_ID = 19263;
+    // All player ranged shots penalized -55% in melee Beastmaster stance (1+8+11+9+4+1+4 = 38 exact IDs)
+    inline constexpr std::array<std::uint32_t, 38> HUNTER_RANGED_SHOT_SPELL_IDS = {
+        75,
+        2643, 3044,
+        14281, 14282, 14283, 14284, 14285, 14286, 14287, 14288, 14289, 14290,
+        19434, 20900, 20901, 20902, 20903, 20904,
+        25294, 27019, 27021, 27065,
+        34120, 49044, 49045, 49047, 49048, 49049, 49050, 49051, 49052,
+        53209, 53301, 56641, 60051, 60052, 60053
+    };
+
+    // ---- 4. Rogue · Blade-Dancer Tank ----
+    inline constexpr std::array<std::uint32_t, 36> ROGUE_COMBO_BUILDER_SPELL_IDS = {
+        53, 1329, 1752, 1757, 1758, 1759, 1760,
+        2589, 2590, 2591, 8621, 8721,
+        11279, 11280, 11281, 11293, 11294,
+        14278, 16511, 17347, 17348,
+        25300, 26861, 26862, 26863, 26864,
+        34411, 34412, 34413,
+        48637, 48638, 48656, 48657, 48660, 48663, 48666
+    };
+    inline constexpr std::array<std::uint32_t, 25> ROGUE_FINISHER_SPELL_IDS = {
+        1943, 2098, 6760, 6761, 6762,
+        8623, 8624, 8639, 8640,
+        11273, 11274, 11275, 11299, 11300,
+        26865, 26867, 31016, 32645, 32684,
+        48667, 48668, 48671, 48672, 57992, 57993
+    };
+    inline constexpr std::array<std::uint32_t, 8> ROGUE_FEINT_SPELL_IDS = {
+        1966, 6768, 8637, 11303, 25302, 27448, 48658, 48659
+    };
+    inline constexpr std::uint32_t ROGUE_FAN_OF_KNIVES_SPELL_ID = 51723;
+    inline constexpr std::uint32_t ROGUE_KICK_SPELL_ID = 1766;
+
+    // ---- 5. Priest · Seraphim ----
+    inline constexpr std::array<std::uint32_t, 12> PRIEST_SMITE_SPELL_IDS = {
+        585, 591, 598, 984, 1004, 6060, 10933, 10934, 25363, 25364, 48122, 48123
+    };
+    inline constexpr std::array<std::uint32_t, 11> PRIEST_HOLY_FIRE_SPELL_IDS = {
+        14914, 15261, 15262, 15263, 15264, 15265, 15266, 15267, 25384, 48134, 48135
+    };
+    inline constexpr std::array<std::uint32_t, 8> PRIEST_PENANCE_DMG_SPELL_IDS = {
+        47540, 47666, 52998, 52999, 53000, 53005, 53006, 53007
+    };
+    inline constexpr std::array<std::uint32_t, 9> PRIEST_HOLY_NOVA_DMG_SPELL_IDS = {
+        15237, 15430, 15431, 25331, 27799, 27800, 27801, 48077, 48078
+    };
+    inline constexpr std::array<std::uint32_t, 14> PRIEST_PW_SHIELD_SPELL_IDS = {
+        17, 592, 600, 3747, 6065, 6066, 10898, 10899, 10900, 10901, 25217, 25218, 48065, 48066
+    };
+    inline constexpr std::uint32_t PRIEST_SHADOWFORM_SPELL_ID = 15473;
+
+    // ---- 9. Warlock · Dark Apotheosis ----
+    inline constexpr std::array<std::uint32_t, 10> WARLOCK_SEARING_PAIN_SPELL_IDS = {
+        5676, 17919, 17920, 17921, 17922, 17923, 27210, 30459, 47814, 47815
+    };
+    inline constexpr std::array<std::uint32_t, 10> WARLOCK_CORRUPTION_SPELL_IDS = {
+        172, 6222, 6223, 7648, 11671, 11672, 25311, 27216, 47812, 47813
+    };
+    inline constexpr std::array<std::uint32_t, 7> WARLOCK_AOE_THREAT_SPELL_IDS = {
+        1949, 11683, 11684, 27213, 47823, 47897, 61290
+    };
+    inline constexpr std::array<std::uint32_t, 6> WARLOCK_SHADOW_WARD_SPELL_IDS = {
+        6229, 11739, 11740, 28610, 47890, 47891
+    };
+
+    // ---- 11. Druid · Grovekeeper ----
+    inline constexpr std::array<std::uint32_t, 12> DRUID_WRATH_SPELL_IDS = {
+        5176, 5177, 5178, 5179, 5180, 6780, 8905, 9912, 26984, 26985, 48459, 48461
+    };
+    inline constexpr std::array<std::uint32_t, 14> DRUID_MOONFIRE_SPELL_IDS = {
+        8921, 8924, 8925, 8926, 8927, 8928, 8929, 9833, 9834, 9835, 26987, 26988, 48462, 48463
+    };
+    inline constexpr std::array<std::uint32_t, 7> DRUID_INSECT_SWARM_SPELL_IDS = {
+        5570, 24974, 24975, 24976, 24977, 27013, 48468
+    };
+    inline constexpr std::array<std::uint32_t, 8> DRUID_THORNS_SPELL_IDS = {
+        467, 782, 1075, 8914, 9756, 9910, 26992, 53307
+    };
+    inline constexpr std::array<std::uint32_t, 24> DRUID_PENALIZED_DIRECT_SPELL_IDS = {
+        2912, 5221, 6800, 8949, 8950, 8951, 8992, 9829, 9830, 9875, 9876,
+        25298, 26986, 27001, 27002,
+        33876, 33982, 33983,
+        48464, 48465, 48565, 48566, 48571, 48572
+    };
+    inline constexpr std::uint32_t DRUID_BARKSKIN_SPELL_ID = 22812;
+    inline constexpr std::uint32_t DRUID_FORCE_OF_NATURE_SPELL_ID = 33831;
+
+    static_assert(IsStrictlySorted(WARRIOR_SHIELD_SLAM_SPELL_IDS), "Warrior Shield Slam sorted");
+    static_assert(IsStrictlySorted(WARRIOR_REVENGE_SPELL_IDS), "Warrior Revenge sorted");
+    static_assert(IsStrictlySorted(WARRIOR_DEVASTATE_SPELL_IDS), "Warrior Devastate sorted");
+    static_assert(IsStrictlySorted(WARRIOR_HEROIC_STRIKE_SPELL_IDS), "Warrior Heroic Strike sorted");
+    static_assert(IsStrictlySorted(WARRIOR_THUNDER_CLAP_SPELL_IDS), "Warrior Thunder Clap sorted");
+    static_assert(IsStrictlySorted(PALADIN_JUDGEMENT_SPELL_IDS), "Paladin Judgement sorted");
+    static_assert(IsStrictlySorted(PALADIN_EXORCISM_SPELL_IDS), "Paladin Exorcism sorted");
+    static_assert(IsStrictlySorted(PALADIN_HOLY_SHOCK_DMG_SPELL_IDS), "Paladin Holy Shock sorted");
+    static_assert(IsStrictlySorted(PALADIN_HAMMER_OF_WRATH_SPELL_IDS), "Paladin HoW sorted");
+    static_assert(IsStrictlySorted(PALADIN_MELEE_SIGNATURE_SPELL_IDS), "Paladin Melee Sig sorted");
+    static_assert(IsStrictlySorted(HUNTER_RAPTOR_STRIKE_SPELL_IDS), "Hunter Raptor Strike sorted");
+    static_assert(IsStrictlySorted(HUNTER_MONGOOSE_BITE_SPELL_IDS), "Hunter Mongoose Bite sorted");
+    static_assert(IsStrictlySorted(HUNTER_RANGED_SHOT_SPELL_IDS), "Hunter Ranged Shot sorted");
+    static_assert(IsStrictlySorted(ROGUE_COMBO_BUILDER_SPELL_IDS), "Rogue Builders sorted");
+    static_assert(IsStrictlySorted(ROGUE_FINISHER_SPELL_IDS), "Rogue Finishers sorted");
+    static_assert(IsStrictlySorted(ROGUE_FEINT_SPELL_IDS), "Rogue Feint sorted");
+    static_assert(IsStrictlySorted(PRIEST_SMITE_SPELL_IDS), "Priest Smite sorted");
+    static_assert(IsStrictlySorted(PRIEST_HOLY_FIRE_SPELL_IDS), "Priest Holy Fire sorted");
+    static_assert(IsStrictlySorted(PRIEST_PENANCE_DMG_SPELL_IDS), "Priest Penance sorted");
+    static_assert(IsStrictlySorted(PRIEST_HOLY_NOVA_DMG_SPELL_IDS), "Priest Holy Nova sorted");
+    static_assert(IsStrictlySorted(PRIEST_PW_SHIELD_SPELL_IDS), "Priest PWS sorted");
+    static_assert(IsStrictlySorted(WARLOCK_SEARING_PAIN_SPELL_IDS), "Warlock Searing Pain sorted");
+    static_assert(IsStrictlySorted(WARLOCK_CORRUPTION_SPELL_IDS), "Warlock Corruption sorted");
+    static_assert(IsStrictlySorted(WARLOCK_AOE_THREAT_SPELL_IDS), "Warlock AoE sorted");
+    static_assert(IsStrictlySorted(WARLOCK_SHADOW_WARD_SPELL_IDS), "Warlock Shadow Ward sorted");
+    static_assert(IsStrictlySorted(DRUID_WRATH_SPELL_IDS), "Druid Wrath sorted");
+    static_assert(IsStrictlySorted(DRUID_MOONFIRE_SPELL_IDS), "Druid Moonfire sorted");
+    static_assert(IsStrictlySorted(DRUID_INSECT_SWARM_SPELL_IDS), "Druid Insect Swarm sorted");
+    static_assert(IsStrictlySorted(DRUID_THORNS_SPELL_IDS), "Druid Thorns sorted");
+    static_assert(IsStrictlySorted(DRUID_PENALIZED_DIRECT_SPELL_IDS), "Druid Penalized sorted");
 }
 
 #endif // PAGE4_TALENT_WHITELISTS_H

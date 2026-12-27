@@ -279,6 +279,181 @@ namespace Page4Talents
     }
 
     // =========================================================================
+    // Batch-2 Remaining 7 Classes Initial Baseline Coefficients
+    // =========================================================================
+
+    namespace WarriorGladiator
+    {
+        inline constexpr double STANCE_SWORD_BOARD_DMG_BONUS = 0.35;
+        inline constexpr double STANCE_THREAT_REDUCTION = 0.35;
+        inline constexpr double STANCE_DMG_TAKEN_PENALTY = 0.05;
+        inline constexpr double SHIELD_CHARGE_AP_COEFF = 0.45;
+        inline constexpr double ONSLAUGHT_DMG_BONUS = 0.20;
+        inline constexpr std::array<int32_t, 3> MASTERY_RAGE_REFUND_INTERNAL = { 20, 40, 60 }; // 2/4/6 Rage
+        inline constexpr std::array<double, 3> COMBO_RESET_CHANCE = { 0.20, 0.35, 0.50 };
+        inline constexpr std::uint32_t COMBO_RESET_ICD_MS = 6000;
+        inline constexpr int32_t COMBO_RESET_RAGE_GAIN_INTERNAL = 50; // 5 Rage
+        inline constexpr std::array<double, 3> ARMOR_REND_AP_COEFF = { 0.12, 0.24, 0.36 };
+        inline constexpr std::array<double, 2> SHIELDBREAKER_AP_COEFF = { 0.55, 0.80 };
+        inline constexpr std::array<double, 2> SHATTERED_GUARD_BONUS_DMG = { 0.04, 0.08 };
+        inline constexpr std::array<double, 3> BLOODSAND_HEAL_MAX_HP_PCT = { 0.01, 0.02, 0.03 };
+        inline constexpr std::array<int32_t, 3> BLOODSAND_RAGE_INTERNAL = { 20, 40, 60 };
+        inline constexpr std::uint32_t BLOODSAND_ICD_MS = 3000;
+        inline constexpr std::array<double, 2> SHIELDWAVE_BONUS_DMG = { 0.25, 0.50 };
+        inline constexpr double SPARTAN_CRY_DMG_BONUS = 0.20;
+        inline constexpr double SPARTAN_CRY_DMG_TAKEN_PENALTY = 0.10;
+        inline constexpr int32_t BANNER_INITIAL_RAGE_INTERNAL = 300; // 30 Rage
+        inline constexpr double BANNER_BONUS_DMG = 0.12;
+    }
+
+    namespace PaladinInquisition
+    {
+        inline constexpr double STR_TO_SP_RATIO = 0.85;
+        inline constexpr double VERDICT_BOLT_SP_COEFF = 0.72;
+        inline constexpr double JUDGEMENT_FAR_MANA_PCT = 0.03;
+        inline constexpr double MELEE_WHITE_PENALTY = 0.55;
+        inline constexpr double MELEE_SIGNATURE_PENALTY = 0.45;
+        inline constexpr double PVP_HOLY_DMG_PENALTY = 0.08;
+        inline constexpr std::array<double, 3> BOWSTRING_MANA_REFUND_PCT = { 0.01, 0.02, 0.03 };
+        inline constexpr std::array<double, 2> PRISMATIC_SHARD_RATIO = { 0.25, 0.50 };
+        inline constexpr std::array<double, 3> DISTANT_JUDICATOR_DMG_BONUS = { 0.08, 0.16, 0.24 };
+        inline constexpr std::array<double, 3> DISTANT_JUDICATOR_EXO_RESET_CHANCE = { 0.35, 0.70, 1.00 };
+        inline constexpr std::array<double, 3> BRAND_PER_STACK_BONUS = { 0.03, 0.05, 0.07 };
+        inline constexpr std::array<double, 2> DAWNBREAKER_SP_COEFF = { 0.65, 0.95 };
+        inline constexpr double DAWNBREAKER_3STACK_DETONATE_MULT = 0.45;
+        inline constexpr std::array<double, 3> HALO_FAR_DMG_BONUS = { 0.04, 0.08, 0.12 };
+        inline constexpr std::array<double, 2> AEGIS_SHIELD_SP_COEFF = { 0.45, 0.90 };
+        inline constexpr double AEGIS_SHIELD_MAX_HP_CAP = 0.16;
+        inline constexpr std::uint32_t AEGIS_ICD_MS = 12000;
+        inline constexpr double BOMBARDMENT_SP_COEFF = 0.95;
+        inline constexpr double ASCENDANCE_HOLY_DMG_BONUS = 0.18;
+    }
+
+    namespace HunterBeastmaster
+    {
+        inline constexpr double STANCE_MELEE_DMG_BONUS = 0.35;
+        inline constexpr double RANGED_SHOT_PENALTY = 0.55;
+        inline constexpr double MELEE_MANA_RESTORE_PCT = 0.02;
+        inline constexpr std::uint32_t MELEE_MANA_ICD_MS = 3000;
+        inline constexpr double FLANKING_AP_COEFF = 0.50;
+        inline constexpr double FLANKING_PET_SYNERGY_BONUS = 0.15;
+        inline constexpr std::array<double, 3> FERAL_SYNERGY_DMG_BONUS = { 0.06, 0.12, 0.18 };
+        inline constexpr std::array<double, 3> FERAL_SYNERGY_HEAL_PCT = { 0.015, 0.030, 0.045 };
+        inline constexpr std::array<double, 2> RANGER_HIDE_DR = { 0.05, 0.10 };
+        inline constexpr std::array<double, 3> RENDING_BONUS_AP_COEFF = { 0.15, 0.30, 0.45 };
+        inline constexpr std::array<double, 3> PACK_ECHO_RESET_CHANCE = { 0.20, 0.35, 0.50 };
+        inline constexpr std::uint32_t PACK_ECHO_ICD_MS = 4000;
+        inline constexpr std::array<double, 2> WILD_CLEAVE_AP_COEFF = { 0.42, 0.62 };
+        inline constexpr std::array<double, 2> WILD_CLEAVE_PET_HEAL_PCT = { 0.05, 0.10 };
+        inline constexpr std::array<double, 3> BLOODLINE_NEAR_BONUS = { 0.04, 0.08, 0.12 };
+        inline constexpr std::array<double, 2> COUNTERSTRIKE_SHIELD_MAX_HP_PCT = { 0.10, 0.20 };
+        inline constexpr double MOKNATHAL_ROAR_DMG_BONUS = 0.15;
+        inline constexpr double STAMPEDE_AP_COEFF = 0.70;
+    }
+
+    namespace RogueBladeDancer
+    {
+        inline constexpr double BASE_PHYS_DR = 0.18;
+        inline constexpr double TANK_DPS_KEEP_MULT = 0.60; // -40% total damage dealt (<=60% DPS cap)
+        inline constexpr double THREAT_MULT_BASE = 2.15;
+        inline constexpr double THREAT_MULT_CAP = 2.60;
+        inline constexpr std::array<double, 3> SWORDHEART_EXTRA_DR = { 0.03, 0.06, 0.09 };
+        inline constexpr std::array<double, 3> SWORDHEART_HEAL_TAKEN_BONUS = { 0.03, 0.06, 0.09 };
+        inline constexpr std::array<int32_t, 2> RIPOSTE_ENERGY_GAIN = { 5, 10 };
+        inline constexpr std::uint32_t RIPOSTE_ICD_MS = 2000;
+        inline constexpr std::array<int32_t, 3> WHIRLING_FOK_ENERGY_REFUND = { 5, 10, 15 };
+        inline constexpr std::array<double, 3> WHIRLING_EXTRA_THREAT = { 0.20, 0.35, 0.50 };
+        inline constexpr std::array<double, 3> BLADE_WARD_AP_COEFF = { 0.90, 1.30, 1.70 };
+        inline constexpr double BLADE_WARD_MAX_HP_CAP_PVE = 0.22;
+        inline constexpr double BLADE_WARD_MAX_HP_CAP_PVP = 0.12;
+        inline constexpr std::array<double, 2> FEINT_STAGGER_DR = { 0.08, 0.16 };
+        inline constexpr std::array<double, 3> BLOOD_DANCE_HEAL_PCT = { 0.012, 0.024, 0.036 };
+        inline constexpr std::uint32_t BLOOD_DANCE_ICD_MS = 3000;
+        inline constexpr double SELFHEAL_CAP_60S_PCT = 0.45;
+        inline constexpr double PHANTOM_MIRAGE_DR = 0.35;
+        inline constexpr double CRIMSON_DOMAIN_INSTANT_HEAL_PVE = 0.20;
+        inline constexpr double CRIMSON_DOMAIN_INSTANT_HEAL_PVP = 0.10;
+    }
+
+    namespace PriestSeraphim
+    {
+        inline constexpr double HOLY_OFFENSIVE_DMG_BONUS = 0.30;
+        inline constexpr double SPIRIT_TO_SP_RATIO = 0.55;
+        inline constexpr double SHADOW_DMG_PENALTY = 0.40;
+        inline constexpr double ALLY_HEAL_PENALTY = 0.40;
+        inline constexpr double PVP_HOLY_DMG_PENALTY = 0.08;
+        inline constexpr double SERAPHIC_SPEAR_SP_COEFF = 0.78;
+        inline constexpr double SERAPHIC_SPEAR_HF_BURST_MULT = 0.35;
+        inline constexpr std::array<double, 3> CANTICLE_MANA_PCT = { 0.01, 0.02, 0.03 };
+        inline constexpr std::uint32_t CANTICLE_ICD_MS = 3000;
+        inline constexpr std::array<double, 2> FEATHER_SHIELD_SP_COEFF = { 0.25, 0.50 };
+        inline constexpr std::uint32_t FEATHER_ICD_MS = 10000;
+        inline constexpr std::array<double, 3> WILDFIRE_BURN_SP_COEFF = { 0.18, 0.32, 0.46 };
+        inline constexpr std::array<double, 3> PENANCE_BONUS_DMG = { 0.12, 0.24, 0.36 };
+        inline constexpr std::array<double, 3> PENANCE_RESET_SPEAR_CHANCE = { 0.35, 0.70, 1.00 };
+        inline constexpr std::array<double, 2> CHASTISE_NOVA_SP_COEFF = { 0.55, 0.80 };
+        inline constexpr std::array<double, 3> SURGE_PROC_CHANCE = { 0.15, 0.30, 0.45 };
+        inline constexpr double SURGE_NEXT_SMITE_BONUS = 0.25;
+        inline constexpr std::array<double, 2> SANCTITY_EXECUTE_BONUS = { 0.15, 0.30 };
+        inline constexpr double SIX_WINGED_DMG_BONUS = 0.22;
+        inline constexpr double PILLAR_SP_COEFF = 1.00;
+        inline constexpr double PILLAR_MANA_RESTORE_PCT = 0.12;
+        inline constexpr double PILLAR_VULN_BONUS = 0.15;
+    }
+
+    namespace WarlockApotheosis
+    {
+        inline constexpr double BASE_PHYS_DR = 0.28;
+        inline constexpr double BASE_MAGIC_DR = 0.10;
+        inline constexpr double TANK_DPS_KEEP_MULT = 0.60; // -40% total damage dealt (<=60% DPS cap)
+        inline constexpr double THREAT_MULT_BASE = 2.15;
+        inline constexpr double THREAT_MULT_CAP = 2.60;
+        inline constexpr double DEMONIC_SLASH_SP_COEFF = 0.38;
+        inline constexpr std::array<double, 3> CARAPACE_EXTRA_DR = { 0.03, 0.06, 0.09 };
+        inline constexpr std::array<double, 3> CARAPACE_HEAL_TAKEN_BONUS = { 0.03, 0.06, 0.09 };
+        inline constexpr std::array<double, 2> FELBLOOD_MANA_PCT = { 0.015, 0.030 };
+        inline constexpr std::uint32_t FELBLOOD_ICD_MS = 2000;
+        inline constexpr double MANA_CAP_60S_PCT = 0.28;
+        inline constexpr std::array<double, 3> NETHERFIRE_EXTRA_THREAT = { 0.20, 0.35, 0.50 };
+        inline constexpr std::array<double, 3> SOUL_LEECH_HEAL_PCT = { 0.008, 0.016, 0.024 };
+        inline constexpr std::uint32_t SOUL_LEECH_ICD_MS = 2500;
+        inline constexpr double SELFHEAL_CAP_60S_PCT = 0.45;
+        inline constexpr std::array<double, 2> FEL_WARD_SP_COEFF = { 0.75, 1.35 };
+        inline constexpr double FEL_WARD_MAX_HP_CAP_PVE = 0.22;
+        inline constexpr double FEL_WARD_MAX_HP_CAP_PVP = 0.12;
+        inline constexpr std::array<double, 3> SYMBIOSIS_PET_DR = { 0.04, 0.08, 0.12 };
+        inline constexpr double ABYSSAL_BULWARK_DR = 0.35;
+        inline constexpr double VOIDLORD_INSTANT_HEAL_PVE = 0.25;
+        inline constexpr double VOIDLORD_INSTANT_HEAL_PVP = 0.125;
+        inline constexpr double VOIDLORD_EXTRA_DR = 0.20;
+    }
+
+    namespace DruidGrovekeeper
+    {
+        inline constexpr bool ANCIENT_TREANT_ALLOW_TAUNT = false;
+        inline constexpr bool ANCIENT_TREANT_ALLOW_PROCS = false;
+        inline constexpr std::uint32_t ANCIENT_TREANT_VOLLEY_INTERVAL_MS = 2000;
+        inline constexpr std::uint8_t ANCIENT_TREANT_MAX_ACTIVE = 2;
+        inline constexpr double TREANT_THORN_DMG_SCALE = 1.0;
+        inline constexpr double TREANT_OWNER_SP_COEFF = 0.28;
+        inline constexpr double NATURE_CORE_DMG_BONUS = 0.20;
+        inline constexpr double PENALIZED_DIRECT_CUT = 0.20; // Starfire / Shred / Mangle (Cat) -20%
+        inline constexpr std::array<int32_t, 3> ROOTS_CD_REDUCE_MS = { 500, 1000, 1500 };
+        inline constexpr std::array<double, 2> BRAMBLE_BARK_DR = { 0.04, 0.08 };
+        inline constexpr std::array<double, 3> SPORE_DETONATE_SP_COEFF = { 0.16, 0.28, 0.40 };
+        inline constexpr std::uint32_t SPORE_ICD_MS = 3000;
+        inline constexpr std::array<double, 3> SYMBIOSIS_NATURE_BONUS = { 0.04, 0.08, 0.12 };
+        inline constexpr std::array<double, 3> SYMBIOSIS_MANA_PCT = { 0.01, 0.02, 0.03 };
+        inline constexpr std::array<double, 2> EXPLOSIVE_BRAMBLES_SP_COEFF = { 0.55, 0.80 };
+        inline constexpr std::array<double, 3> GROVE_PHALANX_TREANT_BONUS = { 0.15, 0.30, 0.45 };
+        inline constexpr std::array<double, 2> VERDANT_SAP_HEAL_SP_COEFF = { 0.25, 0.50 };
+        inline constexpr std::uint32_t VERDANT_SAP_ICD_MS = 4000;
+        inline constexpr double AVATAR_NATURE_DMG_BONUS = 0.20;
+        inline constexpr double IRONBARK_DR = 0.25;
+        inline constexpr double IRONBARK_THORNS_SP_COEFF = 0.30;
+    }
+
+    // =========================================================================
     // Runtime Tunable Coefficient Container (19 conf keys, Step 2b-2)
     // Populated by WorldScript::OnAfterConfigLoad; effect layer reads ONLY this
     // struct via GetRuntimeCoefficients() instead of duplicating constants.

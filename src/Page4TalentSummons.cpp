@@ -46,13 +46,16 @@ static_assert(Page4Talents::PAGE4_SUMMON_83901_SHADOW_BOLT_SPELL_ID == Page4Tale
     "83911 parity between Page4TalentSummons.h and Page4TalentEffects.h");
 static_assert(Page4Talents::PAGE4_SUMMON_83902_MICRO_SHIELD_SPELL_ID == Page4Talents::Page4SpellIds::SHAMAN_SUMMON_83902_MICRO_SHIELD,
     "83912 parity between Page4TalentSummons.h and Page4TalentEffects.h");
+static_assert(Page4Talents::PAGE4_SUMMON_83903_BRAMBLE_THORN_SPELL_ID == Page4Talents::Page4SpellIds::DRUID_SUMMON_83903_BRAMBLE_THORN,
+    "83913 parity between Page4TalentSummons.h and Page4TalentEffects.h");
 
 namespace
 {
     enum Page4SummonEvents
     {
-        EVENT_SHADOW_BOLT_VOLLEY = 1,
-        EVENT_EARTH_MICRO_SHIELD = 2
+        EVENT_SHADOW_BOLT_VOLLEY   = 1,
+        EVENT_EARTH_MICRO_SHIELD   = 2,
+        EVENT_BRAMBLE_THORN_VOLLEY = 3
     };
 }
 
@@ -264,8 +267,110 @@ private:
     EventMap _events;
 };
 
+// ============================================================================
+// 83903 — 远古树卫 (84121 呼唤远古树卫 / 84123 世界树化身召唤，驻场 18s，强制禁嘲讽+禁二次 proc)
+// ============================================================================
+struct npc_page4_druid_ancient_treant : public ScriptedAI
+{
+    static_assert(!Page4Talents::DruidGrovekeeper::ANCIENT_TREANT_ALLOW_TAUNT,
+        "83903 Ancient Grove Guardian MUST NOT taunt");
+    static_assert(!Page4Talents::DruidGrovekeeper::ANCIENT_TREANT_ALLOW_PROCS,
+        "83903 Ancient Grove Guardian MUST NOT trigger trinket/affix procs");
+
+    explicit npc_page4_druid_ancient_treant(Creature* creature) : ScriptedAI(creature) { }
+
+    void IsSummonedBy(WorldObject* summoner) override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        _events.Reset();
+        _events.ScheduleEvent(
+            EVENT_BRAMBLE_THORN_VOLLEY,
+            Milliseconds(Page4Talents::DruidGrovekeeper::ANCIENT_TREANT_VOLLEY_INTERVAL_MS));
+
+        if (Player* druid = summoner ? summoner->ToPlayer() : nullptr)
+            sPage4EffectState->RegisterAncientTreantSummon(druid, me->GetGUID());
+    }
+
+    void SelectOwnerTarget()
+    {
+        Unit* owner = me->GetOwner();
+        if (!owner || !owner->IsPlayer())
+            return;
+
+        Unit* current = me->GetVictim();
+        if (current && current->IsAlive() && me->IsValidAttackTarget(current))
+            return;
+
+        Player* druid = owner->ToPlayer();
+        Unit* preferred = druid->GetVictim();
+        if (!preferred || !me->IsValidAttackTarget(preferred))
+            preferred = druid->GetSelectedUnit();
+
+        if (preferred && preferred->IsAlive() && me->IsValidAttackTarget(preferred))
+            ScriptedAI::AttackStartCaster(preferred, 30.0f);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!me->IsAlive())
+            return;
+
+        SelectOwnerTarget();
+        _events.Update(diff);
+
+        while (uint32 const eventId = _events.ExecuteEvent())
+        {
+            if (eventId != EVENT_BRAMBLE_THORN_VOLLEY)
+                continue;
+
+            Unit* victim = me->GetVictim();
+            if (victim && victim->IsAlive() && me->IsValidAttackTarget(victim))
+            {
+                uint32 const thornSpellId = Page4Talents::PAGE4_SUMMON_83903_BRAMBLE_THORN_SPELL_ID;
+                if (Page4Talents::Page4EffectStateMgr::IsRegisteredSpell(thornSpellId))
+                {
+                    if (SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(thornSpellId))
+                    {
+                        double mult = Page4Talents::DruidGrovekeeper::TREANT_THORN_DMG_SCALE;
+                        double ownerSpBonus = 0.0;
+                        if (Player* druid = me->GetOwner() ? me->GetOwner()->ToPlayer() : nullptr)
+                        {
+                            ownerSpBonus = static_cast<double>(std::max(0, druid->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_NATURE)))
+                                * Page4Talents::DruidGrovekeeper::TREANT_OWNER_SP_COEFF;
+                            uint8 phalanxRank = 0;
+                            if (Page4Talents::Page4EffectStateMgr::CheckEffectGuard(druid, CLASS_DRUID, 1107, phalanxRank)
+                                && phalanxRank <= Page4Talents::DruidGrovekeeper::GROVE_PHALANX_TREANT_BONUS.size())
+                            {
+                                mult *= (1.0 + Page4Talents::DruidGrovekeeper::GROVE_PHALANX_TREANT_BONUS[phalanxRank - 1]);
+                            }
+                            if (druid->HasAura(Page4Talents::Page4SpellIds::DRUID_AVATAR_NORDRASSIL))
+                                mult *= (1.0 + Page4Talents::DruidGrovekeeper::AVATAR_NATURE_DMG_BONUS);
+                        }
+
+                        CastSpellExtraArgs args(TRIGGERED_DISALLOW_PROC_EVENTS);
+                        int32 const baseDmg = spellInfo->Effects[EFFECT_0].CalcValue(me);
+                        int32 const scaledDmg = static_cast<int32>(std::lround(
+                            (static_cast<double>(baseDmg) + ownerSpBonus) * mult));
+                        if (scaledDmg > 0)
+                            args.AddSpellBP0(scaledDmg);
+                        me->CastSpell(victim, thornSpellId, args);
+                    }
+                }
+            }
+
+            _events.ScheduleEvent(
+                EVENT_BRAMBLE_THORN_VOLLEY,
+                Milliseconds(Page4Talents::DruidGrovekeeper::ANCIENT_TREANT_VOLLEY_INTERVAL_MS));
+        }
+    }
+
+private:
+    EventMap _events;
+};
+
 void AddSC_mod_page4_talent_summons()
 {
     RegisterCreatureAI(npc_page4_dk_elite_skeletal_mage);
     RegisterCreatureAI(npc_page4_shaman_spirit_earth_elem);
+    RegisterCreatureAI(npc_page4_druid_ancient_treant);
 }
