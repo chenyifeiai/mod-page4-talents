@@ -126,6 +126,7 @@ namespace Page4Talents
 #ifdef MOD_ALE_FOUND
 } // close Page4Talents briefly for mod-ale header include
 
+#include "ALETemplate.h"
 #include "LuaEngine.h"
 
 namespace Page4Talents

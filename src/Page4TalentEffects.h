@@ -46,9 +46,11 @@
 #include <unordered_set>
 #include <vector>
 
+class Creature;
 class Item;
 class Player;
 class Spell;
+class Unit;
 
 namespace Page4Talents
 {
