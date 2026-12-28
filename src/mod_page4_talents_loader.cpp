@@ -9,10 +9,12 @@
 void AddSC_mod_page4_talents();
 void AddSC_mod_page4_talent_effects();
 void AddSC_mod_page4_talent_summons();
+void AddSC_mod_page4_glyph_effects();
 
 void Addmod_page4_talentsScripts()
 {
     AddSC_mod_page4_talents();
     AddSC_mod_page4_talent_effects();
     AddSC_mod_page4_talent_summons();
+    AddSC_mod_page4_glyph_effects();
 }
