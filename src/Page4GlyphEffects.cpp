@@ -68,7 +68,7 @@ namespace Page4Glyphs
             if (!u)
                 return true;
             if (Creature const* c = u->ToCreature())
-                return c->IsWorldBoss() || c->IsDungeonBoss();
+                return c->isWorldBoss() || c->IsDungeonBoss();
             return false;
         }
 
