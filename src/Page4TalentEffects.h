@@ -248,6 +248,7 @@ namespace Page4Talents
         bool rogueStanceActive = false;
         uint32 rogueRiposteLastMs = 0;
         uint32 rogueBloodDanceLastMs = 0;
+        uint32 rogueThroatSealUntilMs = 0;
         RollingWindowCapTracker rogueSelfHealCapTracker{ RollingWindowCapTracker::DEFAULT_WINDOW_MS };
 
         // Priest · Seraphim runtime state

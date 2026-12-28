@@ -80,7 +80,15 @@ struct npc_page4_dk_elite_skeletal_mage : public ScriptedAI
             Milliseconds(Page4Talents::DkNecromancer::FROSTBONE_LORD_VOLLEY_INTERVAL_MS));
 
         if (Player* dk = summoner ? summoner->ToPlayer() : nullptr)
+        {
+            if (dk->HasAura(85053u))
+            {
+                uint32 const scaledHp = std::max<uint32>(1u, static_cast<uint32>(me->GetMaxHealth() * 65u / 100u));
+                me->SetMaxHealth(scaledHp);
+                me->SetHealth(scaledHp);
+            }
             sPage4EffectState->RegisterFrostboneSummon(dk, me->GetGUID());
+        }
     }
 
     void SelectOwnerTarget()

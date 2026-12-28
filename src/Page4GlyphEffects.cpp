@@ -257,10 +257,22 @@ namespace Page4Glyphs
                 if (target && !IsBossUnit(target))
                     target->CastSpell(target, 20253u, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
             }
-            // 85003 浴血方阵雕文 (Spartan Battle Cry): party +10% melee haste (15s extra CD)
+            // 85003 浴血方阵雕文 (Spartan Battle Cry): party +10% melee haste (via Windfury/Swift aura), +20% rage cost, +15s CD
             else if (sid == 83324u && IsGlyphActive(player, 85003u))
             {
                 player->GetSpellHistory()->ModifyCooldown(sid, 15000);
+                std::list<Unit*> allies;
+                FindNearbyAllies(player, player, 30.0f, 4u, player, allies);
+                for (Unit* ally : allies)
+                    player->CastSpell(ally, 53648u, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+            }
+            // Extra +20% rage cost while Spartan Battle Cry (83324) + Glyph 85003 active
+            if (player->getClass() == CLASS_WARRIOR && info->PowerType == POWER_RAGE && info->ManaCost > 0
+                && sid != 83324u && player->HasAura(83324u) && IsGlyphActive(player, 85003u))
+            {
+                int32 const extraRage = static_cast<int32>(info->ManaCost) / 5;
+                if (extraRage > 0)
+                    player->ModifyPower(POWER_RAGE, -std::min<int32>(extraRage, static_cast<int32>(player->GetPower(POWER_RAGE))));
             }
             // 85007 燃血鲁莽雕文 (Whirlwind): -1.5s CD, unabsorbable 4% current HP cost
             else if (sid == 1680u && IsGlyphActive(player, 85007u))

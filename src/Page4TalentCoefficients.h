@@ -287,6 +287,7 @@ namespace Page4Talents
         inline constexpr double STANCE_SWORD_BOARD_DMG_BONUS = 0.35;
         inline constexpr double STANCE_THREAT_REDUCTION = 0.35;
         inline constexpr double STANCE_DMG_TAKEN_PENALTY = 0.05;
+        inline constexpr double PVP_DMG_PENALTY = 0.08;
         inline constexpr double SHIELD_CHARGE_AP_COEFF = 0.45;
         inline constexpr double ONSLAUGHT_DMG_BONUS = 0.20;
         inline constexpr std::array<int32_t, 3> MASTERY_RAGE_REFUND_INTERNAL = { 20, 40, 60 }; // 2/4/6 Rage
@@ -333,6 +334,7 @@ namespace Page4Talents
     {
         inline constexpr double STANCE_MELEE_DMG_BONUS = 0.35;
         inline constexpr double RANGED_SHOT_PENALTY = 0.55;
+        inline constexpr double PVP_DMG_PENALTY = 0.08;
         inline constexpr double MELEE_MANA_RESTORE_PCT = 0.02;
         inline constexpr std::uint32_t MELEE_MANA_ICD_MS = 3000;
         inline constexpr double FLANKING_AP_COEFF = 0.50;
@@ -367,6 +369,8 @@ namespace Page4Talents
         inline constexpr double BLADE_WARD_MAX_HP_CAP_PVE = 0.22;
         inline constexpr double BLADE_WARD_MAX_HP_CAP_PVP = 0.12;
         inline constexpr std::array<double, 2> FEINT_STAGGER_DR = { 0.08, 0.16 };
+        inline constexpr std::array<double, 2> THROAT_SEAL_SPELL_DR = { 0.08, 0.15 };
+        inline constexpr std::uint32_t THROAT_SEAL_DURATION_MS = 6000;
         inline constexpr std::array<double, 3> BLOOD_DANCE_HEAL_PCT = { 0.012, 0.024, 0.036 };
         inline constexpr std::uint32_t BLOOD_DANCE_ICD_MS = 3000;
         inline constexpr double SELFHEAL_CAP_60S_PCT = 0.45;
@@ -438,6 +442,7 @@ namespace Page4Talents
         inline constexpr double TREANT_OWNER_SP_COEFF = 0.28;
         inline constexpr double NATURE_CORE_DMG_BONUS = 0.20;
         inline constexpr double PENALIZED_DIRECT_CUT = 0.20; // Starfire / Shred / Mangle (Cat) -20%
+        inline constexpr double PVP_DMG_PENALTY = 0.08;
         inline constexpr std::array<int32_t, 3> ROOTS_CD_REDUCE_MS = { 500, 1000, 1500 };
         inline constexpr std::array<double, 2> BRAMBLE_BARK_DR = { 0.04, 0.08 };
         inline constexpr std::array<double, 3> SPORE_DETONATE_SP_COEFF = { 0.16, 0.28, 0.40 };
@@ -804,7 +809,9 @@ namespace Page4Talents
         std::uint8_t activeBeacons = 0;
     };
 
-    // Recover theoretical pre-cut damage base: D_base = D_actual / (1 - r_dmg_cut).
+    // Intentionally decouple healing conversion efficiency (K_CONV_BASE) from the
+    // DPS trade-off knob (R_DMG_CUT) by reconstructing pre-cut damage base:
+    // D_base = D_actual / (1 - R_DMG_CUT). Final balance tuning adjusts R_DMG_CUT alone.
     inline constexpr double ComputeMageBaseDamageFromActual(
         double actualDamage,
         double rDmgCut = MageTimeweaver::R_DMG_CUT)

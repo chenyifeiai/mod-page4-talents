@@ -3,6 +3,7 @@
  */
 
 #include "Page4TalentEffects.h"
+#include "Page4TalentSummons.h"
 
 #include "Cell.h"
 #include "CellImpl.h"
@@ -911,7 +912,9 @@ namespace Page4Talents
         if (std::find(beacons.begin(), beacons.end(), targetGuid) != beacons.end())
             return;
 
-        while (beacons.size() >= MageTimeweaver::BEACON_MAX_TARGETS)
+        // Glyph 85071 (独断回溯雕文): cap active Time Beacons strictly to 1
+        std::size_t const maxBeacons = mage->HasAura(85071u) ? 1u : MageTimeweaver::BEACON_MAX_TARGETS;
+        while (beacons.size() >= maxBeacons)
             beacons.erase(beacons.begin());
 
         beacons.push_back(targetGuid);
@@ -1304,6 +1307,22 @@ namespace Page4Talents
                         && IsRegisteredSpell(Page4SpellIds::ROGUE_BLADE_CURTAIN_WARD))
                     {
                         player->CastSpell(player, Page4SpellIds::ROGUE_BLADE_CURTAIN_WARD, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                    }
+                }
+
+                // Node 408: Throat Seal — Kick interrupt or Blade Curtain Ward grants 6s magic DR
+                if (spellId == Page4SpellIds::ROGUE_BLADE_CURTAIN_WARD || spellId == 1766u /* Kick */)
+                {
+                    uint8 r408 = 0;
+                    if (CheckEffectGuard(player, CLASS_ROGUE, 408, r408))
+                    {
+                        bool const grantSeal = (spellId == Page4SpellIds::ROGUE_BLADE_CURTAIN_WARD)
+                            || (player->GetVictim() && player->GetVictim()->IsNonMeleeSpellCast(false));
+                        if (grantSeal)
+                        {
+                            Page4PlayerRuntimeState& st = GetOrCreateState(guidLow);
+                            st.rogueThroatSealUntilMs = nowMs + RogueBladeDancer::THROAT_SEAL_DURATION_MS;
+                        }
                     }
                 }
 
@@ -1744,6 +1763,25 @@ namespace Page4Talents
             if (damage <= 0 || !attacker || !spellInfo)
                 return;
 
+            // Victim-side Node 408 (Rogue Throat Seal): reduce incoming non-physical spell damage
+            if (target && target->IsPlayer() && (spellInfo->GetSchoolMask() & ~SPELL_SCHOOL_MASK_NORMAL) != 0)
+            {
+                Player* vicPlayer = target->ToPlayer();
+                if (vicPlayer->getClass() == CLASS_ROGUE)
+                {
+                    uint32 const vicGuid = vicPlayer->GetGUID().GetCounter();
+                    uint8 r408 = 0;
+                    if (sPage4EffectState->IsRogueStanceActive(vicGuid)
+                        && Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 408, r408)
+                        && r408 <= RogueBladeDancer::THROAT_SEAL_SPELL_DR.size())
+                    {
+                        Page4PlayerRuntimeState const& st = sPage4EffectState->GetOrCreateState(vicGuid);
+                        if (getMSTime() < st.rogueThroatSealUntilMs)
+                            damage = static_cast<int32>(std::lround(static_cast<double>(damage) * (1.0 - RogueBladeDancer::THROAT_SEAL_SPELL_DR[r408 - 1])));
+                    }
+                }
+            }
+
             Player* player = attacker->ToPlayer();
             if (!player)
                 return;
@@ -1838,6 +1876,8 @@ namespace Page4Talents
                         mult *= (1.0 + WarriorGladiator::SPARTAN_CRY_DMG_BONUS);
                     if (player->HasAura(Page4SpellIds::WARRIOR_GLADIATOR_BANNER))
                         mult *= (1.0 + WarriorGladiator::BANNER_BONUS_DMG);
+                    if (target && target->GetAffectingPlayer())
+                        mult *= (1.0 - WarriorGladiator::PVP_DMG_PENALTY);
 
                     damage = static_cast<int32>(std::lround(static_cast<double>(damage) * mult));
                     break;
@@ -1959,6 +1999,8 @@ namespace Page4Talents
 
                     if (player->HasAura(Page4SpellIds::HUNTER_MOKNATHAL_ROAR))
                         mult *= (1.0 + HunterBeastmaster::MOKNATHAL_ROAR_DMG_BONUS);
+                    if (target && target->GetAffectingPlayer())
+                        mult *= (1.0 - HunterBeastmaster::PVP_DMG_PENALTY);
 
                     damage = static_cast<int32>(std::lround(static_cast<double>(damage) * mult));
                     break;
@@ -2157,6 +2199,8 @@ namespace Page4Talents
 
                     if (player->HasAura(Page4SpellIds::DRUID_AVATAR_NORDRASSIL))
                         mult *= (1.0 + DruidGrovekeeper::AVATAR_NATURE_DMG_BONUS);
+                    if (target && target->GetAffectingPlayer())
+                        mult *= (1.0 - DruidGrovekeeper::PVP_DMG_PENALTY);
 
                     damage = static_cast<int32>(std::lround(static_cast<double>(damage) * mult));
 
@@ -2444,8 +2488,13 @@ namespace Page4Talents
                 }
             }
 
+            // Glyph 85071 (独断回溯雕文): single beacon gets +22% pre-cap conversion efficiency (hard cap preserved)
+            if (mage->HasAura(85071u) && beacons.size() > 1u)
+                beacons.resize(1u);
             double const actualDmg = static_cast<double>(damageInfo->GetDamage());
-            double const rawHeal = ComputeMageRawConvHeal(actualDmg, kConv, fEvo, coeffs.mageDmgCut);
+            double rawHeal = ComputeMageRawConvHeal(actualDmg, kConv, fEvo, coeffs.mageDmgCut);
+            if (mage->HasAura(85071u) && beacons.size() == 1u)
+                rawHeal *= 1.22;
             double const spellPower = static_cast<double>(std::max(0, mage->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_ARCANE)));
 
             DualBeaconHealSplit const split = ComputeDualBeaconSplit(
@@ -2660,6 +2709,22 @@ namespace Page4Talents
 
             Page4PlayerRuntimeState& state = sPage4EffectState->GetOrCreateState(dk->GetGUID().GetCounter());
             sPage4EffectState->DespawnTrackedSummons(dk, state.dkFrostboneSummons);
+
+            // Glyph 85053 (双生骨弓雕文): +15s CD and spawn fragile companion skeletal archer
+            if (dk->HasAura(85053u))
+            {
+                dk->GetSpellHistory()->ModifyCooldown(Page4SpellIds::DK_FROSTBONE_LORD, 15000);
+                if (Creature* extra = dk->SummonCreature(
+                    PAGE4_CREATURE_ELITE_SKELETAL_MAGE,
+                    dk->GetPositionX() + 2.0f, dk->GetPositionY() + 2.0f, dk->GetPositionZ(),
+                    dk->GetOrientation(), TEMPSUMMON_TIMED_DESPAWN,
+                    DkNecromancer::FROSTBONE_LORD_DURATION_SEC * IN_MILLISECONDS))
+                {
+                    uint32 const halfHp = std::max<uint32>(1u, extra->GetMaxHealth() / 2u);
+                    extra->SetMaxHealth(halfHp);
+                    extra->SetHealth(halfHp);
+                }
+            }
         }
 
         void Register() override
