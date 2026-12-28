@@ -90,7 +90,7 @@ namespace Page4Glyphs
             if (!player || rawDmg == 0)
                 return 0;
             uint32 const guid = player->GetGUID().GetCounter();
-            uint32 const now = GameTime::GetGameTimeMS().count();
+            uint32 const now = getMSTime();
             uint32 const cap = std::max(1u, player->GetMaxHealth() * 3u / 100u);
             auto& entry = sReflectBudget[guid];
             if (entry.first == 0 || getMSTimeDiff(entry.first, now) >= 1000u)
@@ -111,7 +111,9 @@ namespace Page4Glyphs
                 return;
             if (SpellInfo const* sinfo = sSpellMgr->GetSpellInfo(subSpellId))
             {
-                caster->CastCustomSpell(victim, sinfo->Id, &damage, nullptr, nullptr, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                args.AddSpellBP0(static_cast<int32>(damage));
+                caster->CastSpell(victim, sinfo->Id, args);
             }
         }
 
@@ -119,7 +121,7 @@ namespace Page4Glyphs
         {
             if (!caster || !target || !target->IsAlive() || heal == 0)
                 return;
-            caster->HealBySpell(target, nullptr, heal, false);
+            target->ModifyHealth(static_cast<int32>(heal));
         }
 
         void FindNearbyEnemies(Player* caster, Unit* center, float radius, uint32 maxTargets, Unit* exclude, std::list<Unit*>& out)
@@ -129,7 +131,7 @@ namespace Page4Glyphs
             std::list<Unit*> candidates;
             Acore::AnyUnfriendlyUnitInObjectRangeCheck check(center, caster, radius);
             Acore::UnitListSearcher<Acore::AnyUnfriendlyUnitInObjectRangeCheck> searcher(center, candidates, check);
-            Cell::VisitAllObjects(center, searcher, radius);
+            Cell::VisitObjects(center, searcher, radius);
             for (Unit* u : candidates)
             {
                 if (!u || !u->IsAlive() || u == exclude || u == caster)
@@ -147,7 +149,7 @@ namespace Page4Glyphs
             std::list<Unit*> candidates;
             Acore::AnyFriendlyUnitInObjectRangeCheck check(center, caster, radius);
             Acore::UnitListSearcher<Acore::AnyFriendlyUnitInObjectRangeCheck> searcher(center, candidates, check);
-            Cell::VisitAllObjects(center, searcher, radius);
+            Cell::VisitObjects(center, searcher, radius);
             candidates.sort([](Unit const* a, Unit const* b) {
                 return a->GetHealthPct() < b->GetHealthPct();
             });
@@ -180,7 +182,7 @@ namespace Page4Glyphs
             return false;
         if (icdMs == 0)
             return true;
-        uint32 const now = GameTime::GetGameTimeMS().count();
+        uint32 const now = getMSTime();
         uint64 const key = MakeIcdKey(player->GetGUID().GetCounter(), glyphAuraId);
         auto it = sGlyphIcdMs.find(key);
         if (it != sGlyphIcdMs.end() && getMSTimeDiff(it->second, now) < icdMs)
@@ -206,7 +208,11 @@ namespace Page4Glyphs
     class Page4GlyphPlayerScript : public PlayerScript
     {
     public:
-        Page4GlyphPlayerScript() : PlayerScript("Page4GlyphPlayerScript") { }
+        Page4GlyphPlayerScript() : PlayerScript("Page4GlyphPlayerScript", {
+            PLAYERHOOK_ON_LOGOUT,
+            PLAYERHOOK_ON_CREATURE_KILL,
+            PLAYERHOOK_ON_SPELL_CAST
+        }) { }
 
         void OnPlayerLogout(Player* player) override
         {
@@ -220,7 +226,7 @@ namespace Page4Glyphs
             if (!killer || !IsGlyphActive(killer, 85040u))
                 return;
             uint32 const guid = killer->GetGUID().GetCounter();
-            uint32 const now = GameTime::GetGameTimeMS().count();
+            uint32 const now = getMSTime();
             auto& st = sShadowstepKills[guid];
             if (st.first == 0 || getMSTimeDiff(st.first, now) >= 60000u)
             {
@@ -437,7 +443,11 @@ namespace Page4Glyphs
     class Page4GlyphUnitScript : public UnitScript
     {
     public:
-        Page4GlyphUnitScript() : UnitScript("Page4GlyphUnitScript") { }
+        Page4GlyphUnitScript() : UnitScript("Page4GlyphUnitScript", true, {
+            UNITHOOK_MODIFY_SPELL_DAMAGE_TAKEN,
+            UNITHOOK_MODIFY_MELEE_DAMAGE,
+            UNITHOOK_MODIFY_HEAL_RECEIVED
+        }) { }
 
         void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override
         {
