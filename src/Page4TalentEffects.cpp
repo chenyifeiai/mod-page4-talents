@@ -45,6 +45,14 @@ namespace Page4Talents
 {
     namespace
     {
+        template <typename T, std::size_t N>
+        constexpr T LookupByRank(std::array<T, N> const& arr, uint8 rank)
+        {
+            static_assert(N > 0, "LookupByRank requires non-empty array");
+            std::size_t const idx = (rank == 0) ? 0u : (std::min<std::size_t>(rank, N) - 1u);
+            return arr[idx];
+        }
+
         bool IsPvpCombatContext(Unit const* a, Unit const* b)
         {
             if (a && a->FindMap() && a->FindMap()->IsBattlegroundOrArena())
@@ -1112,9 +1120,7 @@ namespace Page4Talents
                     if (IsRegisteredSpell(Page4SpellIds::SHAMAN_STONECLAW_BULWARK))
                     {
                         double const ap = std::max(0.0f, player->GetTotalAttackPowerValue(BASE_ATTACK));
-                        double const coeff = rank <= ShamanEarthwarden::STONECLAW_BULWARK_AP_COEFF.size()
-                            ? ShamanEarthwarden::STONECLAW_BULWARK_AP_COEFF[rank - 1]
-                            : ShamanEarthwarden::STONECLAW_BULWARK_AP_COEFF[0];
+                        double const coeff = LookupByRank(ShamanEarthwarden::STONECLAW_BULWARK_AP_COEFF, rank);
                         double const capPct = ((player->FindMap() && player->FindMap()->IsBattlegroundOrArena()) || player->IsPvP())
                             ? ShamanEarthwarden::STONECLAW_BULWARK_MAX_HP_PCT_PVP
                             : ShamanEarthwarden::STONECLAW_BULWARK_MAX_HP_PCT_PVE;
@@ -1143,10 +1149,9 @@ namespace Page4Talents
                     || ContainsSpellIdBinary(WARRIOR_DEVASTATE_SPELL_IDS, spellId))
                 {
                     uint8 r102 = 0;
-                    if (CheckEffectGuard(player, CLASS_WARRIOR, 102, r102)
-                        && r102 <= WarriorGladiator::MASTERY_RAGE_REFUND_INTERNAL.size())
+                    if (CheckEffectGuard(player, CLASS_WARRIOR, 102, r102))
                     {
-                        player->ModifyPower(POWER_RAGE, WarriorGladiator::MASTERY_RAGE_REFUND_INTERNAL[r102 - 1]);
+                        player->ModifyPower(POWER_RAGE, LookupByRank(WarriorGladiator::MASTERY_RAGE_REFUND_INTERNAL, r102));
                     }
                 }
 
@@ -1166,12 +1171,11 @@ namespace Page4Talents
                     || ContainsSpellIdBinary(WARRIOR_REVENGE_SPELL_IDS, spellId))
                 {
                     uint8 r104 = 0;
-                    if (CheckEffectGuard(player, CLASS_WARRIOR, 104, r104)
-                        && r104 <= WarriorGladiator::COMBO_RESET_CHANCE.size())
+                    if (CheckEffectGuard(player, CLASS_WARRIOR, 104, r104))
                     {
                         Page4PlayerRuntimeState& st = GetOrCreateState(guidLow);
                         if (getMSTimeDiff(st.warriorComboResetLastMs, nowMs) >= WarriorGladiator::COMBO_RESET_ICD_MS
-                            && roll_chance_f(static_cast<float>(WarriorGladiator::COMBO_RESET_CHANCE[r104 - 1] * 100.0)))
+                            && roll_chance_f(static_cast<float>(LookupByRank(WarriorGladiator::COMBO_RESET_CHANCE, r104) * 100.0)))
                         {
                             st.warriorComboResetLastMs = nowMs;
                             for (uint32 ssId : WARRIOR_SHIELD_SLAM_SPELL_IDS)
@@ -1198,8 +1202,7 @@ namespace Page4Talents
 
                     uint8 r204 = 0;
                     if (CheckEffectGuard(player, CLASS_PALADIN, 204, r204)
-                        && r204 <= PaladinInquisition::DISTANT_JUDICATOR_EXO_RESET_CHANCE.size()
-                        && roll_chance_f(static_cast<float>(PaladinInquisition::DISTANT_JUDICATOR_EXO_RESET_CHANCE[r204 - 1] * 100.0)))
+                        && roll_chance_f(static_cast<float>(LookupByRank(PaladinInquisition::DISTANT_JUDICATOR_EXO_RESET_CHANCE, r204) * 100.0)))
                     {
                         for (uint32 exoId : PALADIN_EXORCISM_SPELL_IDS)
                             player->GetSpellHistory()->ResetCooldown(exoId, true);
@@ -1211,7 +1214,6 @@ namespace Page4Talents
                 {
                     uint8 r208 = 0;
                     if (CheckEffectGuard(player, CLASS_PALADIN, 208, r208)
-                        && r208 <= PaladinInquisition::AEGIS_SHIELD_SP_COEFF.size()
                         && IsRegisteredSpell(Page4SpellIds::PALADIN_AEGIS_OF_LIGHT))
                     {
                         Page4PlayerRuntimeState& st = GetOrCreateState(guidLow);
@@ -1220,7 +1222,7 @@ namespace Page4Talents
                             st.paladinAegisLastMs = nowMs;
                             double const sp = GetPaladinEffectiveHolySpellPower(player);
                             int32 const absorb = static_cast<int32>(std::lround(std::min(
-                                sp * PaladinInquisition::AEGIS_SHIELD_SP_COEFF[r208 - 1],
+                                sp * LookupByRank(PaladinInquisition::AEGIS_SHIELD_SP_COEFF, r208),
                                 static_cast<double>(player->GetMaxHealth()) * PaladinInquisition::AEGIS_SHIELD_MAX_HP_CAP)));
                             if (absorb > 0)
                             {
@@ -1290,10 +1292,9 @@ namespace Page4Talents
                 if (spellId == ROGUE_FAN_OF_KNIVES_SPELL_ID)
                 {
                     uint8 r404 = 0;
-                    if (CheckEffectGuard(player, CLASS_ROGUE, 404, r404)
-                        && r404 <= RogueBladeDancer::WHIRLING_FOK_ENERGY_REFUND.size())
+                    if (CheckEffectGuard(player, CLASS_ROGUE, 404, r404))
                     {
-                        player->ModifyPower(POWER_ENERGY, RogueBladeDancer::WHIRLING_FOK_ENERGY_REFUND[r404 - 1]);
+                        player->ModifyPower(POWER_ENERGY, LookupByRank(RogueBladeDancer::WHIRLING_FOK_ENERGY_REFUND, r404));
                         if (IsRegisteredSpell(Page4SpellIds::ROGUE_RAZOR_TEMPEST))
                             player->CastSpell(player, Page4SpellIds::ROGUE_RAZOR_TEMPEST, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
                     }
@@ -1343,8 +1344,7 @@ namespace Page4Talents
                 if (ContainsSpellIdBinary(ROGUE_COMBO_BUILDER_SPELL_IDS, spellId))
                 {
                     uint8 r407 = 0;
-                    if (CheckEffectGuard(player, CLASS_ROGUE, 407, r407)
-                        && r407 <= RogueBladeDancer::BLOOD_DANCE_HEAL_PCT.size())
+                    if (CheckEffectGuard(player, CLASS_ROGUE, 407, r407))
                     {
                         Page4PlayerRuntimeState& st = GetOrCreateState(guidLow);
                         if (getMSTimeDiff(st.rogueBloodDanceLastMs, nowMs) >= RogueBladeDancer::BLOOD_DANCE_ICD_MS)
@@ -1353,7 +1353,7 @@ namespace Page4Talents
                             if (maxHp > 0)
                             {
                                 bool const isPvp = (player->FindMap() && player->FindMap()->IsBattlegroundOrArena()) || player->IsPvP();
-                                double req = static_cast<double>(maxHp) * RogueBladeDancer::BLOOD_DANCE_HEAL_PCT[r407 - 1] * (isPvp ? 0.75 : 1.0);
+                                double req = static_cast<double>(maxHp) * LookupByRank(RogueBladeDancer::BLOOD_DANCE_HEAL_PCT, r407) * (isPvp ? 0.75 : 1.0);
                                 double const allowed = st.rogueSelfHealCapTracker.TryConsume(nowMs, req, static_cast<double>(maxHp) * RogueBladeDancer::SELFHEAL_CAP_60S_PCT);
                                 if (allowed >= 1.0)
                                 {
@@ -1384,7 +1384,6 @@ namespace Page4Talents
                 {
                     uint8 r503 = 0;
                     if (CheckEffectGuard(player, CLASS_PRIEST, 503, r503)
-                        && r503 <= PriestSeraphim::FEATHER_SHIELD_SP_COEFF.size()
                         && IsRegisteredSpell(Page4SpellIds::PRIEST_FEATHERLIGHT_WARD))
                     {
                         Page4PlayerRuntimeState& st = GetOrCreateState(guidLow);
@@ -1392,7 +1391,7 @@ namespace Page4Talents
                         {
                             st.priestFeatherLastMs = nowMs;
                             int32 const absorb = static_cast<int32>(std::lround(
-                                GetPriestEffectiveHolySpellPower(player) * PriestSeraphim::FEATHER_SHIELD_SP_COEFF[r503 - 1]));
+                                GetPriestEffectiveHolySpellPower(player) * LookupByRank(PriestSeraphim::FEATHER_SHIELD_SP_COEFF, r503)));
                             if (absorb > 0)
                             {
                                 CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
@@ -1408,8 +1407,7 @@ namespace Page4Talents
                 {
                     uint8 r505 = 0;
                     if (CheckEffectGuard(player, CLASS_PRIEST, 505, r505)
-                        && r505 <= PriestSeraphim::PENANCE_RESET_SPEAR_CHANCE.size()
-                        && roll_chance_f(static_cast<float>(PriestSeraphim::PENANCE_RESET_SPEAR_CHANCE[r505 - 1] * 100.0)))
+                        && roll_chance_f(static_cast<float>(LookupByRank(PriestSeraphim::PENANCE_RESET_SPEAR_CHANCE, r505) * 100.0)))
                     {
                         player->GetSpellHistory()->ResetCooldown(Page4SpellIds::PRIEST_SERAPHIC_SPEAR, true);
                     }
@@ -1438,12 +1436,11 @@ namespace Page4Talents
                 if (ContainsSpellIdBinary(DRUID_WRATH_SPELL_IDS, spellId))
                 {
                     uint8 r1102 = 0;
-                    if (CheckEffectGuard(player, CLASS_DRUID, 1102, r1102)
-                        && r1102 <= DruidGrovekeeper::ROOTS_CD_REDUCE_MS.size())
+                    if (CheckEffectGuard(player, CLASS_DRUID, 1102, r1102))
                     {
                         player->GetSpellHistory()->ModifyCooldown(
                             Page4SpellIds::DRUID_CALL_ANCIENT_GROVE,
-                            -DruidGrovekeeper::ROOTS_CD_REDUCE_MS[r1102 - 1]);
+                            -LookupByRank(DruidGrovekeeper::ROOTS_CD_REDUCE_MS, r1102));
                     }
                 }
                 break;
@@ -1640,18 +1637,16 @@ namespace Page4Talents
 
                     double dr = RogueBladeDancer::BASE_PHYS_DR;
                     uint8 r402 = 0;
-                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 402, r402)
-                        && r402 <= RogueBladeDancer::SWORDHEART_EXTRA_DR.size())
+                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 402, r402))
                     {
-                        dr = ComputeNonArmorDrCapped(dr, RogueBladeDancer::SWORDHEART_EXTRA_DR[r402 - 1], 0.65);
+                        dr = ComputeNonArmorDrCapped(dr, LookupByRank(RogueBladeDancer::SWORDHEART_EXTRA_DR, r402), 0.65);
                     }
                     if (vicPlayer->HasAura(Page4SpellIds::ROGUE_SHADOW_STAGGER))
                     {
                         uint8 r406 = 0;
-                        if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 406, r406)
-                            && r406 <= RogueBladeDancer::FEINT_STAGGER_DR.size())
+                        if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 406, r406))
                         {
-                            dr = ComputeNonArmorDrCapped(dr, RogueBladeDancer::FEINT_STAGGER_DR[r406 - 1], 0.65);
+                            dr = ComputeNonArmorDrCapped(dr, LookupByRank(RogueBladeDancer::FEINT_STAGGER_DR, r406), 0.65);
                         }
                     }
                     if (vicPlayer->HasAura(Page4SpellIds::ROGUE_PHANTOM_MIRAGE))
@@ -1661,14 +1656,13 @@ namespace Page4Talents
 
                     // Node 403: Riposte Flow Energy restore + threat on incoming hit (2s ICD)
                     uint8 r403 = 0;
-                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 403, r403)
-                        && r403 <= RogueBladeDancer::RIPOSTE_ENERGY_GAIN.size())
+                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 403, r403))
                     {
                         Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(vicGuid);
                         if (getMSTimeDiff(st.rogueRiposteLastMs, nowMs) >= RogueBladeDancer::RIPOSTE_ICD_MS)
                         {
                             st.rogueRiposteLastMs = nowMs;
-                            vicPlayer->ModifyPower(POWER_ENERGY, RogueBladeDancer::RIPOSTE_ENERGY_GAIN[r403 - 1]);
+                            vicPlayer->ModifyPower(POWER_ENERGY, LookupByRank(RogueBladeDancer::RIPOSTE_ENERGY_GAIN, r403));
                             if (attacker && !attacker->IsPlayer())
                                 attacker->AddThreat(vicPlayer, 650.0f, SPELL_SCHOOL_MASK_NORMAL, nullptr);
                         }
@@ -1683,17 +1677,15 @@ namespace Page4Talents
 
                     double dr = WarlockApotheosis::BASE_PHYS_DR;
                     uint8 r902 = 0;
-                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_WARLOCK, 902, r902)
-                        && r902 <= WarlockApotheosis::CARAPACE_EXTRA_DR.size())
+                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_WARLOCK, 902, r902))
                     {
-                        dr = ComputeNonArmorDrCapped(dr, WarlockApotheosis::CARAPACE_EXTRA_DR[r902 - 1], 0.65);
+                        dr = ComputeNonArmorDrCapped(dr, LookupByRank(WarlockApotheosis::CARAPACE_EXTRA_DR, r902), 0.65);
                     }
                     uint8 r907 = 0;
                     if (vicPlayer->GetPet()
-                        && Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_WARLOCK, 907, r907)
-                        && r907 <= WarlockApotheosis::SYMBIOSIS_PET_DR.size())
+                        && Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_WARLOCK, 907, r907))
                     {
-                        dr = ComputeNonArmorDrCapped(dr, WarlockApotheosis::SYMBIOSIS_PET_DR[r907 - 1], 0.65);
+                        dr = ComputeNonArmorDrCapped(dr, LookupByRank(WarlockApotheosis::SYMBIOSIS_PET_DR, r907), 0.65);
                     }
                     if (vicPlayer->HasAura(Page4SpellIds::WARLOCK_ABYSSAL_BULWARK))
                         dr = ComputeNonArmorDrCapped(dr, WarlockApotheosis::ABYSSAL_BULWARK_DR, 0.72);
@@ -1704,8 +1696,7 @@ namespace Page4Talents
 
                     // Node 903: Felblood Surge Mana restore on hit (2s ICD, 28% MaxMana/min cap)
                     uint8 r903 = 0;
-                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_WARLOCK, 903, r903)
-                        && r903 <= WarlockApotheosis::FELBLOOD_MANA_PCT.size())
+                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_WARLOCK, 903, r903))
                     {
                         Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(vicGuid);
                         if (getMSTimeDiff(st.warlockFelbloodLastMs, nowMs) >= WarlockApotheosis::FELBLOOD_ICD_MS)
@@ -1713,7 +1704,7 @@ namespace Page4Talents
                             uint32 const maxMana = vicPlayer->GetMaxPower(POWER_MANA);
                             if (maxMana > 0)
                             {
-                                double const req = static_cast<double>(maxMana) * WarlockApotheosis::FELBLOOD_MANA_PCT[r903 - 1];
+                                double const req = static_cast<double>(maxMana) * LookupByRank(WarlockApotheosis::FELBLOOD_MANA_PCT, r903);
                                 double const allowed = st.warlockManaCapTracker.TryConsume(nowMs, req, static_cast<double>(maxMana) * WarlockApotheosis::MANA_CAP_60S_PCT);
                                 if (allowed >= 1.0)
                                 {
@@ -1729,8 +1720,7 @@ namespace Page4Talents
                 case CLASS_DRUID:
                 {
                     uint8 r1103 = 0;
-                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_DRUID, 1103, r1103)
-                        && r1103 <= DruidGrovekeeper::BRAMBLE_BARK_DR.size())
+                    if (Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_DRUID, 1103, r1103))
                     {
                         bool hasBarkOrThorns = vicPlayer->HasAura(DRUID_BARKSKIN_SPELL_ID);
                         if (!hasBarkOrThorns)
@@ -1747,7 +1737,7 @@ namespace Page4Talents
                         if (hasBarkOrThorns)
                         {
                             damage = static_cast<uint32>(std::lround(
-                                static_cast<double>(damage) * (1.0 - DruidGrovekeeper::BRAMBLE_BARK_DR[r1103 - 1])));
+                                static_cast<double>(damage) * (1.0 - LookupByRank(DruidGrovekeeper::BRAMBLE_BARK_DR, r1103))));
                         }
                     }
                     break;
@@ -1772,12 +1762,11 @@ namespace Page4Talents
                     uint32 const vicGuid = vicPlayer->GetGUID().GetCounter();
                     uint8 r408 = 0;
                     if (sPage4EffectState->IsRogueStanceActive(vicGuid)
-                        && Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 408, r408)
-                        && r408 <= RogueBladeDancer::THROAT_SEAL_SPELL_DR.size())
+                        && Page4EffectStateMgr::CheckEffectGuard(vicPlayer, CLASS_ROGUE, 408, r408))
                     {
                         Page4PlayerRuntimeState const& st = sPage4EffectState->GetOrCreateState(vicGuid);
                         if (getMSTime() < st.rogueThroatSealUntilMs)
-                            damage = static_cast<int32>(std::lround(static_cast<double>(damage) * (1.0 - RogueBladeDancer::THROAT_SEAL_SPELL_DR[r408 - 1])));
+                            damage = static_cast<int32>(std::lround(static_cast<double>(damage) * (1.0 - LookupByRank(RogueBladeDancer::THROAT_SEAL_SPELL_DR, r408))));
                     }
                 }
             }
@@ -1792,12 +1781,83 @@ namespace Page4Talents
 
             switch (player->getClass())
             {
+                case CLASS_DEATH_KNIGHT:
+                {
+                    uint8 r601 = 0;
+                    if (!Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DEATH_KNIGHT, 601, r601))
+                        return;
+
+                    bool const isBoneOrCoil = (spellId == Page4SpellIds::DK_BONE_BOLT)
+                        || ContainsSpellIdBinary(DK_DEATH_COIL_SPELL_IDS, spellId);
+                    if (!isBoneOrCoil)
+                        return;
+
+                    double mult = 1.0;
+
+                    // Node 603: Brittle Bone (+4%/8%/12% dmg to Brittle Bone or movement-impaired targets)
+                    uint8 r603 = 0;
+                    if (target && Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DEATH_KNIGHT, 603, r603))
+                    {
+                        bool const impaired = target->HasAura(Page4SpellIds::DK_BRITTLE_BONE, player->GetGUID())
+                            || target->HasUnitState(UNIT_STATE_ROOT)
+                            || target->HasAuraType(SPELL_AURA_MOD_DECREASE_SPEED);
+                        if (impaired)
+                            mult *= (1.0 + LookupByRank(DkNecromancer::BRITTLE_BONE_BONUS_DMG, r603));
+                    }
+
+                    // Node 608: Frost Soulfire (+2%/4%/6%/9%/12% Bone Bolt & Death Coil damage)
+                    uint8 r608 = 0;
+                    if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DEATH_KNIGHT, 608, r608))
+                    {
+                        constexpr std::array<double, 5> DK_SOULFIRE_DMG_BONUS = { 0.02, 0.04, 0.06, 0.09, 0.12 };
+                        mult *= (1.0 + LookupByRank(DK_SOULFIRE_DMG_BONUS, r608));
+                    }
+
+                    if (mult != 1.0)
+                        damage = static_cast<int32>(std::lround(static_cast<double>(damage) * mult));
+
+                    // Node 607: Master of the Dead (at >= 15 yds: ghoul haste 6..30% + threat transfer 4..20%)
+                    uint8 r607 = 0;
+                    if (target && player->GetDistance(target) >= 15.0f
+                        && Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DEATH_KNIGHT, 607, r607))
+                    {
+                        if (Pet* pet = player->GetPet())
+                        {
+                            if (pet->IsAlive())
+                            {
+                                if (Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DK_NECRO_FRENZY))
+                                {
+                                    int32 const aspdPct = static_cast<int32>(std::lround(
+                                        LookupByRank(DkNecromancer::MASTER_DEAD_GHOUL_ASPD, r607) * 100.0));
+                                    CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                                    args.AddSpellBP0(aspdPct);
+                                    player->CastSpell(pet, Page4SpellIds::DK_NECRO_FRENZY, args);
+                                }
+                                if (!target->IsPlayer() && damage > 0)
+                                {
+                                    float const share = static_cast<float>(damage * LookupByRank(DkNecromancer::MASTER_DEAD_THREAT_SHARE, r607));
+                                    if (share > 0.0f)
+                                    {
+                                        target->AddThreat(player, -share, spellInfo->GetSchoolMask(), spellInfo);
+                                        target->AddThreat(pet, share, spellInfo->GetSchoolMask(), spellInfo);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+
                 case CLASS_MAGE:
                 {
                     uint8 rank = 0;
                     if (!Page4EffectStateMgr::CheckEffectGuard(player, CLASS_MAGE, 801, rank))
                         return;
                     if (!IsMageHealConvSpell(spellId))
+                        return;
+
+                    // P0 Never cut damage when Mage has no active Time Beacon (protects solo leveling!)
+                    if (sPage4EffectState->GetLiveMageBeacons(player).empty())
                         return;
 
                     Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
@@ -1827,8 +1887,8 @@ namespace Page4Talents
                         if (target && target->HasAura(Page4SpellIds::WARRIOR_SHATTERED_GUARD, player->GetGUID()))
                         {
                             uint8 r106 = sPage4TalentLedger->GetActiveNodeRank(player, 106);
-                            if (r106 > 0 && r106 <= WarriorGladiator::SHATTERED_GUARD_BONUS_DMG.size())
-                                mult *= (1.0 + WarriorGladiator::SHATTERED_GUARD_BONUS_DMG[r106 - 1]);
+                            if (r106 > 0)
+                                mult *= (1.0 + LookupByRank(WarriorGladiator::SHATTERED_GUARD_BONUS_DMG, r106));
                         }
 
                         // Node 105: Armor-Rend Rim bonus AP damage on Shield Slam & Shieldbreaker Slam
@@ -1836,27 +1896,25 @@ namespace Page4Talents
                             || spellId == Page4SpellIds::WARRIOR_SHIELDBREAKER_SLAM)
                         {
                             uint8 r105 = 0;
-                            if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARRIOR, 105, r105)
-                                && r105 <= WarriorGladiator::ARMOR_REND_AP_COEFF.size())
+                            if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARRIOR, 105, r105))
                             {
                                 damage += static_cast<int32>(std::lround(
                                     std::max(0.0f, player->GetTotalAttackPowerValue(BASE_ATTACK))
-                                    * WarriorGladiator::ARMOR_REND_AP_COEFF[r105 - 1]));
+                                    * LookupByRank(WarriorGladiator::ARMOR_REND_AP_COEFF, r105)));
                             }
                         }
 
                         // Node 107: Bloodsand Momentum sustain
                         uint8 r107 = 0;
-                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARRIOR, 107, r107)
-                            && r107 <= WarriorGladiator::BLOODSAND_HEAL_MAX_HP_PCT.size())
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARRIOR, 107, r107))
                         {
                             Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
                             if (getMSTimeDiff(st.warriorBloodsandLastMs, nowMs) >= WarriorGladiator::BLOODSAND_ICD_MS)
                             {
                                 st.warriorBloodsandLastMs = nowMs;
                                 player->ModifyHealth(static_cast<int32>(std::lround(
-                                    player->GetMaxHealth() * WarriorGladiator::BLOODSAND_HEAL_MAX_HP_PCT[r107 - 1])));
-                                player->ModifyPower(POWER_RAGE, WarriorGladiator::BLOODSAND_RAGE_INTERNAL[r107 - 1]);
+                                    player->GetMaxHealth() * LookupByRank(WarriorGladiator::BLOODSAND_HEAL_MAX_HP_PCT, r107))));
+                                player->ModifyPower(POWER_RAGE, LookupByRank(WarriorGladiator::BLOODSAND_RAGE_INTERNAL, r107));
                             }
                         }
                     }
@@ -1865,10 +1923,9 @@ namespace Page4Talents
                     if (ContainsSpellIdBinary(WARRIOR_THUNDER_CLAP_SPELL_IDS, spellId) || spellId == WARRIOR_SHOCKWAVE_SPELL_ID)
                     {
                         uint8 r108 = 0;
-                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARRIOR, 108, r108)
-                            && r108 <= WarriorGladiator::SHIELDWAVE_BONUS_DMG.size())
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARRIOR, 108, r108))
                         {
-                            mult *= (1.0 + WarriorGladiator::SHIELDWAVE_BONUS_DMG[r108 - 1]);
+                            mult *= (1.0 + LookupByRank(WarriorGladiator::SHIELDWAVE_BONUS_DMG, r108));
                         }
                     }
 
@@ -1905,10 +1962,9 @@ namespace Page4Talents
                         || ContainsSpellIdBinary(PALADIN_HAMMER_OF_WRATH_SPELL_IDS, spellId))
                     {
                         uint8 r204 = 0;
-                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 204, r204)
-                            && r204 <= PaladinInquisition::DISTANT_JUDICATOR_DMG_BONUS.size())
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 204, r204))
                         {
-                            mult *= (1.0 + PaladinInquisition::DISTANT_JUDICATOR_DMG_BONUS[r204 - 1]);
+                            mult *= (1.0 + LookupByRank(PaladinInquisition::DISTANT_JUDICATOR_DMG_BONUS, r204));
                         }
                     }
 
@@ -1918,10 +1974,9 @@ namespace Page4Talents
                         if (Aura const* brand = target->GetAura(Page4SpellIds::PALADIN_HOLY_BRAND, player->GetGUID()))
                         {
                             uint8 r205 = 0;
-                            if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 205, r205)
-                                && r205 <= PaladinInquisition::BRAND_PER_STACK_BONUS.size())
+                            if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 205, r205))
                             {
-                                mult *= (1.0 + PaladinInquisition::BRAND_PER_STACK_BONUS[r205 - 1] * brand->GetStackAmount());
+                                mult *= (1.0 + LookupByRank(PaladinInquisition::BRAND_PER_STACK_BONUS, r205) * brand->GetStackAmount());
                             }
                         }
                     }
@@ -1930,10 +1985,9 @@ namespace Page4Talents
                     if (target && player->GetDistance(target) >= 12.0f)
                     {
                         uint8 r207 = 0;
-                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 207, r207)
-                            && r207 <= PaladinInquisition::HALO_FAR_DMG_BONUS.size())
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PALADIN, 207, r207))
                         {
-                            mult *= (1.0 + PaladinInquisition::HALO_FAR_DMG_BONUS[r207 - 1]);
+                            mult *= (1.0 + LookupByRank(PaladinInquisition::HALO_FAR_DMG_BONUS, r207));
                         }
                     }
 
@@ -2026,15 +2080,14 @@ namespace Page4Talents
 
                     // Node 502: Sacred Canticle Mana restore
                     uint8 r502 = 0;
-                    if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 502, r502)
-                        && r502 <= PriestSeraphim::CANTICLE_MANA_PCT.size())
+                    if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 502, r502))
                     {
                         Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
                         if (getMSTimeDiff(st.priestCanticleLastMs, nowMs) >= PriestSeraphim::CANTICLE_ICD_MS)
                         {
                             st.priestCanticleLastMs = nowMs;
                             player->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(
-                                player->GetMaxPower(POWER_MANA) * PriestSeraphim::CANTICLE_MANA_PCT[r502 - 1])));
+                                player->GetMaxPower(POWER_MANA) * LookupByRank(PriestSeraphim::CANTICLE_MANA_PCT, r502))));
                         }
                     }
 
@@ -2049,8 +2102,7 @@ namespace Page4Talents
                         }
 
                         uint8 r504 = 0;
-                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 504, r504)
-                            && r504 <= PriestSeraphim::WILDFIRE_BURN_SP_COEFF.size())
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 504, r504))
                         {
                             for (uint32 hfId : PRIEST_HOLY_FIRE_SPELL_IDS)
                             {
@@ -2058,7 +2110,7 @@ namespace Page4Talents
                                 {
                                     hfAura->SetDuration(std::min<int32>(hfAura->GetDuration() + 2000, 12000));
                                     damage += static_cast<int32>(std::lround(
-                                        GetPriestEffectiveHolySpellPower(player) * PriestSeraphim::WILDFIRE_BURN_SP_COEFF[r504 - 1]));
+                                        GetPriestEffectiveHolySpellPower(player) * LookupByRank(PriestSeraphim::WILDFIRE_BURN_SP_COEFF, r504)));
                                     break;
                                 }
                             }
@@ -2069,10 +2121,9 @@ namespace Page4Talents
                     if (ContainsSpellIdBinary(PRIEST_PENANCE_DMG_SPELL_IDS, spellId))
                     {
                         uint8 r505 = 0;
-                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 505, r505)
-                            && r505 <= PriestSeraphim::PENANCE_BONUS_DMG.size())
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 505, r505))
                         {
-                            mult *= (1.0 + PriestSeraphim::PENANCE_BONUS_DMG[r505 - 1]);
+                            mult *= (1.0 + LookupByRank(PriestSeraphim::PENANCE_BONUS_DMG, r505));
                         }
                     }
 
@@ -2081,8 +2132,7 @@ namespace Page4Talents
                     {
                         uint8 r507 = 0;
                         if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 507, r507)
-                            && r507 <= PriestSeraphim::SURGE_PROC_CHANCE.size()
-                            && roll_chance_f(static_cast<float>(PriestSeraphim::SURGE_PROC_CHANCE[r507 - 1] * 100.0)))
+                            && roll_chance_f(static_cast<float>(LookupByRank(PriestSeraphim::SURGE_PROC_CHANCE, r507) * 100.0)))
                         {
                             sPage4EffectState->GetOrCreateState(guidLow).priestSurgeReady = true;
                         }
@@ -2101,7 +2151,7 @@ namespace Page4Talents
                     uint8 r508 = 0;
                     if (target && !target->IsPlayer() && Page4EffectStateMgr::CheckEffectGuard(player, CLASS_PRIEST, 508, r508))
                     {
-                        float const reduceRatio = (r508 >= 2) ? 0.40f : 0.20f;
+                        float const reduceRatio = static_cast<float>(LookupByRank(PriestSeraphim::SANCTITY_THREAT_REDUCTION, r508));
                         target->AddThreat(player, -static_cast<float>(damage) * reduceRatio, SPELL_SCHOOL_MASK_HOLY, spellInfo);
                     }
                     break;
@@ -2117,8 +2167,7 @@ namespace Page4Talents
                         || ContainsSpellIdBinary(WARLOCK_CORRUPTION_SPELL_IDS, spellId))
                     {
                         uint8 r905 = 0;
-                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARLOCK, 905, r905)
-                            && r905 <= WarlockApotheosis::SOUL_LEECH_HEAL_PCT.size())
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_WARLOCK, 905, r905))
                         {
                             Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
                             if (getMSTimeDiff(st.warlockSoulLeechLastMs, nowMs) >= WarlockApotheosis::SOUL_LEECH_ICD_MS)
@@ -2127,7 +2176,7 @@ namespace Page4Talents
                                 if (maxHp > 0)
                                 {
                                     bool const isPvp = IsPvpCombatContext(player, target);
-                                    double const req = static_cast<double>(maxHp) * WarlockApotheosis::SOUL_LEECH_HEAL_PCT[r905 - 1] * (isPvp ? 0.75 : 1.0);
+                                    double const req = static_cast<double>(maxHp) * LookupByRank(WarlockApotheosis::SOUL_LEECH_HEAL_PCT, r905) * (isPvp ? 0.75 : 1.0);
                                     double const allowed = st.warlockSelfHealCapTracker.TryConsume(nowMs, req, static_cast<double>(maxHp) * WarlockApotheosis::SELFHEAL_CAP_60S_PCT);
                                     if (allowed >= 1.0)
                                     {
@@ -2183,16 +2232,15 @@ namespace Page4Talents
                     if (sPage4EffectState->CountLiveAncientTreants(player) > 0)
                     {
                         uint8 r1105 = 0;
-                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DRUID, 1105, r1105)
-                            && r1105 <= DruidGrovekeeper::SYMBIOSIS_NATURE_BONUS.size())
+                        if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DRUID, 1105, r1105))
                         {
-                            mult *= (1.0 + DruidGrovekeeper::SYMBIOSIS_NATURE_BONUS[r1105 - 1]);
+                            mult *= (1.0 + LookupByRank(DruidGrovekeeper::SYMBIOSIS_NATURE_BONUS, r1105));
                             Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
                             if (getMSTimeDiff(st.druidSymbiosisManaLastMs, nowMs) >= 3000)
                             {
                                 st.druidSymbiosisManaLastMs = nowMs;
                                 player->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(
-                                    player->GetMaxPower(POWER_MANA) * DruidGrovekeeper::SYMBIOSIS_MANA_PCT[r1105 - 1])));
+                                    player->GetMaxPower(POWER_MANA) * LookupByRank(DruidGrovekeeper::SYMBIOSIS_MANA_PCT, r1105))));
                             }
                         }
                     }
@@ -2209,7 +2257,6 @@ namespace Page4Talents
                     {
                         uint8 r1104 = 0;
                         if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DRUID, 1104, r1104)
-                            && r1104 <= DruidGrovekeeper::SPORE_DETONATE_SP_COEFF.size()
                             && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DRUID_SPORE_DETONATION))
                         {
                             Page4PlayerRuntimeState& st = sPage4EffectState->GetOrCreateState(guidLow);
@@ -2228,7 +2275,7 @@ namespace Page4Talents
                                     st.druidSporeLastMs = nowMs;
                                     double const sp = std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_NATURE));
                                     int32 const sporeDmg = static_cast<int32>(std::lround(
-                                        sp * DruidGrovekeeper::SPORE_DETONATE_SP_COEFF[r1104 - 1]));
+                                        sp * LookupByRank(DruidGrovekeeper::SPORE_DETONATE_SP_COEFF, r1104)));
                                     if (sporeDmg > 0)
                                     {
                                         CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
@@ -2239,13 +2286,12 @@ namespace Page4Talents
                                     // Node 1108: Verdant Sap heal on Spore Detonation
                                     uint8 r1108 = 0;
                                     if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DRUID, 1108, r1108)
-                                        && r1108 <= DruidGrovekeeper::VERDANT_SAP_HEAL_SP_COEFF.size()
                                         && getMSTimeDiff(st.druidVerdantSapLastMs, nowMs) >= DruidGrovekeeper::VERDANT_SAP_ICD_MS
                                         && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DRUID_VERDANT_SAP))
                                     {
                                         st.druidVerdantSapLastMs = nowMs;
                                         int32 const sapHeal = static_cast<int32>(std::lround(
-                                            sp * DruidGrovekeeper::VERDANT_SAP_HEAL_SP_COEFF[r1108 - 1]));
+                                            sp * LookupByRank(DruidGrovekeeper::VERDANT_SAP_HEAL_SP_COEFF, r1108)));
                                         if (sapHeal > 0)
                                         {
                                             CastSpellExtraArgs hArgs(TRIGGERED_FULL_MASK);
@@ -2379,11 +2425,10 @@ namespace Page4Talents
             if (targetPlayer->getClass() == CLASS_ROGUE && sPage4EffectState->IsRogueStanceActive(targetGuid))
             {
                 uint8 r402 = 0;
-                if (Page4EffectStateMgr::CheckEffectGuard(targetPlayer, CLASS_ROGUE, 402, r402)
-                    && r402 <= RogueBladeDancer::SWORDHEART_HEAL_TAKEN_BONUS.size())
+                if (Page4EffectStateMgr::CheckEffectGuard(targetPlayer, CLASS_ROGUE, 402, r402))
                 {
                     heal = static_cast<uint32>(std::lround(
-                        static_cast<double>(heal) * (1.0 + RogueBladeDancer::SWORDHEART_HEAL_TAKEN_BONUS[r402 - 1])));
+                        static_cast<double>(heal) * (1.0 + LookupByRank(RogueBladeDancer::SWORDHEART_HEAL_TAKEN_BONUS, r402))));
                 }
                 return;
             }
@@ -2391,11 +2436,10 @@ namespace Page4Talents
             if (targetPlayer->getClass() == CLASS_WARLOCK && sPage4EffectState->IsWarlockStanceActive(targetGuid))
             {
                 uint8 r902 = 0;
-                if (Page4EffectStateMgr::CheckEffectGuard(targetPlayer, CLASS_WARLOCK, 902, r902)
-                    && r902 <= WarlockApotheosis::CARAPACE_HEAL_TAKEN_BONUS.size())
+                if (Page4EffectStateMgr::CheckEffectGuard(targetPlayer, CLASS_WARLOCK, 902, r902))
                 {
                     heal = static_cast<uint32>(std::lround(
-                        static_cast<double>(heal) * (1.0 + WarlockApotheosis::CARAPACE_HEAL_TAKEN_BONUS[r902 - 1])));
+                        static_cast<double>(heal) * (1.0 + LookupByRank(WarlockApotheosis::CARAPACE_HEAL_TAKEN_BONUS, r902))));
                 }
                 return;
             }
@@ -2441,6 +2485,10 @@ namespace Page4Talents
 
         bool CheckProc(ProcEventInfo& eventInfo)
         {
+            // P0 Reject periodic/DoT ticks (e.g. Fireball / Pyroblast DoT) so they never claim full weave budgets
+            if (eventInfo.GetTypeMask() & PROC_FLAG_DONE_PERIODIC)
+                return false;
+
             SpellInfo const* procSpell = eventInfo.GetSpellInfo();
             if (!procSpell || !IsMageHealConvSpell(procSpell->Id))
                 return false;
@@ -2491,11 +2539,23 @@ namespace Page4Talents
             // Glyph 85071 (独断回溯雕文): single beacon gets +22% pre-cap conversion efficiency (hard cap preserved)
             if (mage->HasAura(85071u) && beacons.size() > 1u)
                 beacons.resize(1u);
-            double const actualDmg = static_cast<double>(damageInfo->GetDamage());
-            double rawHeal = ComputeMageRawConvHeal(actualDmg, kConv, fEvo, coeffs.mageDmgCut);
+            // Fusion 2.0: Independent Dual Reference Budget + Per-Spell Weight!
+            // 1. Purely from mage level + spell power + node 802 bonus (ZERO Boss-vulnerability amplification!)
+            // 2. Weighted by GetMageWeaveBudgetWeight(procSpellId) (Arcane Missiles sub-missiles = 0.20 each -> 5 ticks = 1.00!)
+            uint32 const procSpellId = eventInfo.GetSpellInfo() ? eventInfo.GetSpellInfo()->Id : 0u;
+            double const weaveWeight = GetMageWeaveBudgetWeight(procSpellId);
+            double const spellPower = static_cast<double>(std::max(0, mage->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_ARCANE)));
+            double const refWeaveBudget = (36.0 + static_cast<double>(mage->GetLevel()) * 15.0 + spellPower * 0.48) * fEvo * weaveWeight;
+            double rawHeal = refWeaveBudget * kConv;
+            // Node 807 (加速沙漏, 1..5): amplify beacon weave healing across all 5 ranks (still capped below)
+            uint8 const r807 = sPage4TalentLedger->GetActiveNodeRank(mage, 807);
+            if (r807 > 0)
+            {
+                std::size_t const idx807 = std::min<std::size_t>(r807, MageTimeweaver::HASTE_HOURGLASS_HEALING_TAKEN.size()) - 1;
+                rawHeal *= (1.0 + MageTimeweaver::HASTE_HOURGLASS_HEALING_TAKEN[idx807]);
+            }
             if (mage->HasAura(85071u) && beacons.size() == 1u)
                 rawHeal *= 1.22;
-            double const spellPower = static_cast<double>(std::max(0, mage->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_ARCANE)));
 
             DualBeaconHealSplit const split = ComputeDualBeaconSplit(
                 rawHeal,
@@ -2631,15 +2691,14 @@ namespace Page4Talents
                 return;
 
             uint8 rank = 0;
-            if (!Page4EffectStateMgr::CheckEffectGuard(dk, CLASS_DEATH_KNIGHT, 604, rank)
-                || rank > DkNecromancer::PLAGUE_DETONATE_TICK_MULT.size())
+            if (!Page4EffectStateMgr::CheckEffectGuard(dk, CLASS_DEATH_KNIGHT, 604, rank))
                 return;
 
             int32 const consumeMs = static_cast<int32>(std::lround(std::max(0.0, coeffs.dkPlagueConsumeSec) * 1000.0));
             if (consumeMs <= 0)
                 return;
 
-            double const rankTickMult = DkNecromancer::PLAGUE_DETONATE_TICK_MULT[rank - 1];
+            double const rankTickMult = LookupByRank(DkNecromancer::PLAGUE_DETONATE_TICK_MULT, rank);
 
             auto detonateDisease = [&](Aura* diseaseAura) -> bool
             {
@@ -2693,6 +2752,37 @@ namespace Page4Talents
         {
             DoCheckProc += AuraCheckProcFn(spell_page4_dk_plague_detonate::CheckProc);
             OnEffectProc += AuraEffectProcFn(spell_page4_dk_plague_detonate::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+        }
+    };
+
+    // 83023 - 巫妖骸骨护盾 (Node 606: 37%/73%/110% SP, capped at 18% PVE / 12% PVP MaxHP)
+    class spell_page4_dk_lich_bone_shield : public AuraScript
+    {
+        PrepareAuraScript(spell_page4_dk_lich_bone_shield);
+
+        void CalculateAmount(AuraEffect const* /*aurEff*/, int32& amount, bool& /*canBeRecalculated*/)
+        {
+            Player* dk = GetUnitOwner() ? GetUnitOwner()->ToPlayer() : nullptr;
+            uint8 r606 = 0;
+            if (!Page4EffectStateMgr::CheckEffectGuard(dk, CLASS_DEATH_KNIGHT, 606, r606))
+            {
+                amount = 0;
+                return;
+            }
+
+            Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
+            double const sp = static_cast<double>(std::max(0, dk->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW)))
+                + std::max(0.0f, dk->GetStat(STAT_STRENGTH)) * coeffs.dkStrToSpRatio;
+            double const raw = sp * LookupByRank(DkNecromancer::LICH_WARD_SP_COEFF, r606);
+            bool const isPvp = (dk->FindMap() && dk->FindMap()->IsBattlegroundOrArena()) || dk->IsPvP();
+            double const cap = static_cast<double>(dk->GetMaxHealth())
+                * (isPvp ? DkNecromancer::LICH_WARD_MAX_HP_PCT_PVP : DkNecromancer::LICH_WARD_MAX_HP_PCT_PVE);
+            amount = static_cast<int32>(std::lround(std::min(raw, cap)));
+        }
+
+        void Register() override
+        {
+            DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_page4_dk_lich_bone_shield::CalculateAmount, EFFECT_0, SPELL_AURA_SCHOOL_ABSORB);
         }
     };
 
@@ -2809,11 +2899,11 @@ namespace Page4Talents
                 return;
 
             uint32 const maxMana = shaman->GetMaxPower(POWER_MANA);
-            if (maxMana == 0 || rank > ShamanEarthwarden::SHIELD_PULSE_MANA_PCT.size())
+            if (maxMana == 0)
                 return;
 
             Page4RuntimeCoefficients const& coeffs = GetRuntimeCoefficients();
-            double const requested = static_cast<double>(maxMana) * ShamanEarthwarden::SHIELD_PULSE_MANA_PCT[rank - 1];
+            double const requested = static_cast<double>(maxMana) * LookupByRank(ShamanEarthwarden::SHIELD_PULSE_MANA_PCT, rank);
             double const cap60s = static_cast<double>(maxMana) * coeffs.shamanManaCap60sPct;
 
             Page4PlayerRuntimeState& state = sPage4EffectState->GetOrCreateState(shaman->GetGUID().GetCounter());
@@ -3001,7 +3091,7 @@ namespace Page4Talents
             if (!target || !Page4EffectStateMgr::CheckEffectGuard(warrior, CLASS_WARRIOR, 106, r106))
                 return;
 
-            double const coeff = (r106 >= 2) ? WarriorGladiator::SHIELDBREAKER_AP_COEFF[1] : WarriorGladiator::SHIELDBREAKER_AP_COEFF[0];
+            double const coeff = LookupByRank(WarriorGladiator::SHIELDBREAKER_AP_COEFF, r106);
             int32 const bonus = static_cast<int32>(std::lround(
                 std::max(0.0f, warrior->GetTotalAttackPowerValue(BASE_ATTACK)) * coeff));
             SetHitDamage(GetHitDamage() + bonus);
@@ -3079,22 +3169,20 @@ namespace Page4Talents
 
             // Node 202: Radiant Bowstring Mana refund
             uint8 r202 = 0;
-            if (Page4EffectStateMgr::CheckEffectGuard(paladin, CLASS_PALADIN, 202, r202)
-                && r202 <= PaladinInquisition::BOWSTRING_MANA_REFUND_PCT.size())
+            if (Page4EffectStateMgr::CheckEffectGuard(paladin, CLASS_PALADIN, 202, r202))
             {
                 paladin->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(
-                    paladin->GetMaxPower(POWER_MANA) * PaladinInquisition::BOWSTRING_MANA_REFUND_PCT[r202 - 1])));
+                    paladin->GetMaxPower(POWER_MANA) * LookupByRank(PaladinInquisition::BOWSTRING_MANA_REFUND_PCT, r202))));
             }
 
             // Node 203: Prismatic Shard refraction
             uint8 r203 = 0;
             if (Page4EffectStateMgr::CheckEffectGuard(paladin, CLASS_PALADIN, 203, r203)
-                && r203 <= PaladinInquisition::PRISMATIC_SHARD_RATIO.size()
                 && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::PALADIN_PRISMATIC_SHARD)
                 && roll_chance_f(35.0f))
             {
                 int32 const shardDmg = static_cast<int32>(std::lround(
-                    GetHitDamage() * PaladinInquisition::PRISMATIC_SHARD_RATIO[r203 - 1] * 0.5));
+                    GetHitDamage() * LookupByRank(PaladinInquisition::PRISMATIC_SHARD_RATIO, r203) * 0.5));
                 if (shardDmg > 0)
                 {
                     CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
@@ -3124,7 +3212,7 @@ namespace Page4Talents
                 return;
 
             double const sp = GetPaladinEffectiveHolySpellPower(paladin);
-            double const coeff = (r206 >= 2) ? PaladinInquisition::DAWNBREAKER_SP_COEFF[1] : PaladinInquisition::DAWNBREAKER_SP_COEFF[0];
+            double const coeff = LookupByRank(PaladinInquisition::DAWNBREAKER_SP_COEFF, r206);
             int32 dmg = GetHitDamage() + static_cast<int32>(std::lround(sp * coeff));
 
             if (Aura* brand = target->GetAura(Page4SpellIds::PALADIN_HOLY_BRAND, paladin->GetGUID()))
@@ -3137,13 +3225,13 @@ namespace Page4Talents
             }
             SetHitDamage(dmg);
 
-            if (r206 >= 2)
-                paladin->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(paladin->GetMaxPower(POWER_MANA) * 0.04)));
+            double const manaPct = LookupByRank(PaladinInquisition::DAWNBREAKER_MANA_RESTORE_PCT, r206);
+            if (manaPct > 0.0)
+                paladin->ModifyPower(POWER_MANA, static_cast<int32>(std::lround(paladin->GetMaxPower(POWER_MANA) * manaPct)));
 
             // Node 208: Aegis of Conviction shield
             uint8 r208 = 0;
             if (Page4EffectStateMgr::CheckEffectGuard(paladin, CLASS_PALADIN, 208, r208)
-                && r208 <= PaladinInquisition::AEGIS_SHIELD_SP_COEFF.size()
                 && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::PALADIN_AEGIS_OF_LIGHT))
             {
                 uint32 const nowMs = getMSTime();
@@ -3152,7 +3240,7 @@ namespace Page4Talents
                 {
                     st.paladinAegisLastMs = nowMs;
                     int32 const absorb = static_cast<int32>(std::lround(std::min(
-                        sp * PaladinInquisition::AEGIS_SHIELD_SP_COEFF[r208 - 1],
+                        sp * LookupByRank(PaladinInquisition::AEGIS_SHIELD_SP_COEFF, r208),
                         static_cast<double>(paladin->GetMaxHealth()) * PaladinInquisition::AEGIS_SHIELD_MAX_HP_CAP)));
                     if (absorb > 0)
                     {
@@ -3309,7 +3397,8 @@ namespace Page4Talents
             if (!Page4EffectStateMgr::CheckEffectGuard(hunter, CLASS_HUNTER, 306, r306))
                 return;
 
-            double const coeff = (r306 >= 2) ? HunterBeastmaster::WILD_CLEAVE_AP_COEFF[1] : HunterBeastmaster::WILD_CLEAVE_AP_COEFF[0];
+            double const coeff = HunterBeastmaster::WILD_CLEAVE_AP_COEFF[
+                std::min<std::size_t>(r306, HunterBeastmaster::WILD_CLEAVE_AP_COEFF.size()) - 1];
             SetHitDamage(GetHitDamage() + static_cast<int32>(std::lround(
                 std::max(0.0f, hunter->GetTotalAttackPowerValue(BASE_ATTACK)) * coeff)));
         }
@@ -3325,7 +3414,8 @@ namespace Page4Talents
             {
                 if (pet->IsAlive())
                 {
-                    double const healPct = (r306 >= 2) ? HunterBeastmaster::WILD_CLEAVE_PET_HEAL_PCT[1] : HunterBeastmaster::WILD_CLEAVE_PET_HEAL_PCT[0];
+                    double const healPct = HunterBeastmaster::WILD_CLEAVE_PET_HEAL_PCT[
+                        std::min<std::size_t>(r306, HunterBeastmaster::WILD_CLEAVE_PET_HEAL_PCT.size()) - 1];
                     pet->ModifyHealth(static_cast<int32>(std::lround(pet->GetMaxHealth() * healPct)));
                 }
             }
@@ -3424,9 +3514,7 @@ namespace Page4Talents
                 return;
             }
 
-            double const coeff = r405 <= RogueBladeDancer::BLADE_WARD_AP_COEFF.size()
-                ? RogueBladeDancer::BLADE_WARD_AP_COEFF[r405 - 1]
-                : RogueBladeDancer::BLADE_WARD_AP_COEFF[0];
+            double const coeff = LookupByRank(RogueBladeDancer::BLADE_WARD_AP_COEFF, r405);
             double const raw = 380.0 + std::max(0.0f, rogue->GetTotalAttackPowerValue(BASE_ATTACK)) * coeff;
             bool const isPvp = (rogue->FindMap() && rogue->FindMap()->IsBattlegroundOrArena()) || rogue->IsPvP();
             double const cap = static_cast<double>(rogue->GetMaxHealth())
@@ -3544,10 +3632,9 @@ namespace Page4Talents
             // Node 508: Mark of Sanctity execute below 35% HP
             uint8 r508 = 0;
             if (target->GetHealthPct() <= 35.0f
-                && Page4EffectStateMgr::CheckEffectGuard(priest, CLASS_PRIEST, 508, r508)
-                && r508 <= PriestSeraphim::SANCTITY_EXECUTE_BONUS.size())
+                && Page4EffectStateMgr::CheckEffectGuard(priest, CLASS_PRIEST, 508, r508))
             {
-                dmg = static_cast<int32>(std::lround(static_cast<double>(dmg) * (1.0 + PriestSeraphim::SANCTITY_EXECUTE_BONUS[r508 - 1])));
+                dmg = static_cast<int32>(std::lround(static_cast<double>(dmg) * (1.0 + LookupByRank(PriestSeraphim::SANCTITY_EXECUTE_BONUS, r508))));
             }
 
             SetHitDamage(dmg);
@@ -3555,8 +3642,7 @@ namespace Page4Talents
             // Node 507: Surge of Radiance proc
             uint8 r507 = 0;
             if (Page4EffectStateMgr::CheckEffectGuard(priest, CLASS_PRIEST, 507, r507)
-                && r507 <= PriestSeraphim::SURGE_PROC_CHANCE.size()
-                && roll_chance_f(static_cast<float>(PriestSeraphim::SURGE_PROC_CHANCE[r507 - 1] * 100.0)))
+                && roll_chance_f(static_cast<float>(LookupByRank(PriestSeraphim::SURGE_PROC_CHANCE, r507) * 100.0)))
             {
                 sPage4EffectState->GetOrCreateState(priest->GetGUID().GetCounter()).priestSurgeReady = true;
             }
@@ -3586,7 +3672,7 @@ namespace Page4Talents
             if (!Page4EffectStateMgr::CheckEffectGuard(priest, CLASS_PRIEST, 506, r506))
                 return;
 
-            double const coeff = (r506 >= 2) ? PriestSeraphim::CHASTISE_NOVA_SP_COEFF[1] : PriestSeraphim::CHASTISE_NOVA_SP_COEFF[0];
+            double const coeff = LookupByRank(PriestSeraphim::CHASTISE_NOVA_SP_COEFF, r506);
             SetHitDamage(GetHitDamage() + static_cast<int32>(std::lround(GetPriestEffectiveHolySpellPower(priest) * coeff)));
         }
 
@@ -3676,8 +3762,8 @@ namespace Page4Talents
 
             uint8 const r904 = sPage4TalentLedger->GetActiveNodeRank(warlock, 904);
             double extraMult = 1.0;
-            if (r904 > 0 && r904 <= WarlockApotheosis::NETHERFIRE_EXTRA_THREAT.size())
-                extraMult += WarlockApotheosis::NETHERFIRE_EXTRA_THREAT[r904 - 1];
+            if (r904 > 0)
+                extraMult += LookupByRank(WarlockApotheosis::NETHERFIRE_EXTRA_THREAT, r904);
             target->AddThreat(warlock, static_cast<float>(std::max(1, GetHitDamage()) * 1.8 * extraMult), SPELL_SCHOOL_MASK_SHADOW, GetSpellInfo());
         }
 
@@ -3700,7 +3786,7 @@ namespace Page4Talents
                 {
                     st.warlockSlashCastCount = 0;
                     double const sp = std::max(0, warlock->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW));
-                    int32 const absorb = static_cast<int32>(std::lround(sp * (r908 >= 2 ? 0.55 : 0.30)));
+                    int32 const absorb = static_cast<int32>(std::lround(sp * LookupByRank(WarlockApotheosis::DEMONSCALE_BARRIER_SP_COEFF, r908)));
                     if (absorb > 0)
                     {
                         CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
@@ -3736,7 +3822,7 @@ namespace Page4Talents
                 return;
             }
 
-            double const coeff = (r906 >= 2) ? WarlockApotheosis::FEL_WARD_SP_COEFF[1] : WarlockApotheosis::FEL_WARD_SP_COEFF[0];
+            double const coeff = LookupByRank(WarlockApotheosis::FEL_WARD_SP_COEFF, r906);
             double const raw = 450.0 + std::max(0, warlock->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW)) * coeff;
             bool const isPvp = (warlock->FindMap() && warlock->FindMap()->IsBattlegroundOrArena()) || warlock->IsPvP();
             double const cap = static_cast<double>(warlock->GetMaxHealth())
@@ -3821,16 +3907,17 @@ namespace Page4Talents
                 return;
 
             double const sp = std::max(0, druid->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_NATURE));
-            double const coeff = (r1106 >= 2) ? DruidGrovekeeper::EXPLOSIVE_BRAMBLES_SP_COEFF[1] : DruidGrovekeeper::EXPLOSIVE_BRAMBLES_SP_COEFF[0];
+            double const coeff = LookupByRank(DruidGrovekeeper::EXPLOSIVE_BRAMBLES_SP_COEFF, r1106);
             int32 dmg = GetHitDamage() + static_cast<int32>(std::lround(sp * coeff));
 
-            if (r1106 >= 2)
+            double const insectBonus = LookupByRank(DruidGrovekeeper::EXPLOSIVE_BRAMBLES_INSECT_BONUS, r1106);
+            if (insectBonus > 0.0)
             {
                 for (uint32 isId : DRUID_INSECT_SWARM_SPELL_IDS)
                 {
                     if (target->HasAura(isId, druid->GetGUID()))
                     {
-                        dmg = static_cast<int32>(std::lround(dmg * 1.15));
+                        dmg = static_cast<int32>(std::lround(static_cast<double>(dmg) * (1.0 + insectBonus)));
                         break;
                     }
                 }
@@ -3843,7 +3930,6 @@ namespace Page4Talents
             Player* druid = GetCaster() ? GetCaster()->ToPlayer() : nullptr;
             uint8 r1108 = 0;
             if (!Page4EffectStateMgr::CheckEffectGuard(druid, CLASS_DRUID, 1108, r1108)
-                || r1108 > DruidGrovekeeper::VERDANT_SAP_HEAL_SP_COEFF.size()
                 || !Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DRUID_VERDANT_SAP))
                 return;
 
@@ -3854,7 +3940,7 @@ namespace Page4Talents
             st.druidVerdantSapLastMs = nowMs;
 
             double const sp = std::max(0, druid->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_NATURE));
-            int32 const sapHeal = static_cast<int32>(std::lround(sp * DruidGrovekeeper::VERDANT_SAP_HEAL_SP_COEFF[r1108 - 1]));
+            int32 const sapHeal = static_cast<int32>(std::lround(sp * LookupByRank(DruidGrovekeeper::VERDANT_SAP_HEAL_SP_COEFF, r1108)));
             if (sapHeal > 0)
             {
                 CastSpellExtraArgs hArgs(TRIGGERED_FULL_MASK);
@@ -3896,6 +3982,131 @@ namespace Page4Talents
             AfterCast += SpellCastFn(spell_page4_druid_avatar_nordrassil::HandleAfterCast);
         }
     };
+
+    // C1/C2 — Post-cooldown / post-CheckCast Mage Timeweaver spell hook (Spell.cpp:4296, AFTER SendSpellCooldown at :4149)
+    class Page4TalentSpellScript : public AllSpellScript
+    {
+    public:
+        Page4TalentSpellScript()
+            : AllSpellScript("Page4TalentSpellScript", { ALLSPELLHOOK_ON_CAST })
+        {
+        }
+
+        void OnSpellCast(Spell* spell, Unit* caster, SpellInfo const* spellInfo, bool /*skipCheck*/) override
+        {
+            if (!spell || !caster || !spellInfo || spell->IsTriggered())
+                return;
+
+            Player* player = caster->ToPlayer();
+            if (!player)
+                return;
+
+            uint32 const spellId = spellInfo->Id;
+
+            // Node 603 (冰骸缚足, 1..3): post-CheckCast / post-cast application of 83027 Brittle Bone
+            if (player->getClass() == CLASS_DEATH_KNIGHT)
+            {
+                if (ContainsSpellIdBinary(DK_ICY_TOUCH_SPELL_IDS, spellId)
+                    || ContainsSpellIdBinary(DK_CHAINS_OF_ICE_SPELL_IDS, spellId))
+                {
+                    uint8 r603 = 0;
+                    if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_DEATH_KNIGHT, 603, r603)
+                        && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::DK_BRITTLE_BONE))
+                    {
+                        if (Unit* target = spell->m_targets.GetUnitTarget())
+                        {
+                            if (target->IsAlive() && !player->IsFriendlyTo(target))
+                                player->CastSpell(target, Page4SpellIds::DK_BRITTLE_BONE, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                        }
+                    }
+                }
+                return;
+            }
+
+            // Node 708 (震地拉扯, 1..5): fires AFTER SendSpellCooldown (Spell.cpp:4149)
+            if (player->getClass() == CLASS_SHAMAN)
+            {
+                if (ContainsSpellIdBinary(SHAMAN_WIND_SHEAR_SPELL_IDS, spellId))
+                {
+                    uint8 r708 = 0;
+                    if (sPage4EffectState->IsShamanStanceActive(player->GetGUID().GetCounter())
+                        && Page4EffectStateMgr::CheckEffectGuard(player, CLASS_SHAMAN, 708, r708))
+                    {
+                        constexpr std::array<int32, 5> WIND_SHEAR_CD_REDUCE_MS = { 300, 600, 900, 1200, 1500 };
+                        constexpr std::array<float, 5> WIND_SHEAR_EXTRA_THREAT = { 300.0f, 600.0f, 900.0f, 1200.0f, 1500.0f };
+                        player->GetSpellHistory()->ModifyCooldown(spellId, -LookupByRank(WIND_SHEAR_CD_REDUCE_MS, r708));
+                        if (Unit* target = spell->m_targets.GetUnitTarget())
+                        {
+                            if (target->IsAlive() && !target->IsPlayer() && !player->IsFriendlyTo(target))
+                                target->AddThreat(player, LookupByRank(WIND_SHEAR_EXTRA_THREAT, r708), SPELL_SCHOOL_MASK_NATURE, spellInfo);
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (player->getClass() != CLASS_MAGE)
+                return;
+
+            // C2 — Node 803 (凝滞微盾, 1..3): fires AFTER CheckCast + handle_immediate;
+            // ONLY shields a valid alive friendly Time Stitch target (no self-fallback on invalid target).
+            if (spellId == Page4SpellIds::MAGE_TIME_STITCH)
+            {
+                uint8 r803 = 0;
+                if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_MAGE, 803, r803)
+                    && Page4EffectStateMgr::IsRegisteredSpell(Page4SpellIds::MAGE_STASIS_SHIELD))
+                {
+                    Unit* shieldTarget = spell->m_targets.GetUnitTarget();
+                    if (shieldTarget && shieldTarget->IsAlive() && player->IsFriendlyTo(shieldTarget))
+                    {
+                        std::size_t const idx = std::min<std::size_t>(r803, MageTimeweaver::STASIS_SHIELD_SP_COEFF.size()) - 1;
+                        double const sp = static_cast<double>(std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_ARCANE)));
+                        bool const isPvp = (player->GetMap() && player->GetMap()->IsBattlegroundOrArena())
+                            || (shieldTarget->IsPlayer() && shieldTarget->IsPvP());
+                        double const capPct = isPvp ? MageTimeweaver::STASIS_SHIELD_MAX_HP_PCT_PVP
+                                                    : MageTimeweaver::STASIS_SHIELD_MAX_HP_PCT_PVE;
+                        int32 const absorb = static_cast<int32>(std::lround(std::min(
+                            sp * MageTimeweaver::STASIS_SHIELD_SP_COEFF[idx],
+                            static_cast<double>(shieldTarget->GetMaxHealth()) * capPct)));
+                        if (absorb > 0)
+                        {
+                            CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+                            args.AddSpellBP0(absorb);
+                            player->CastSpell(shieldTarget, Page4SpellIds::MAGE_STASIS_SHIELD, args);
+                        }
+                    }
+                }
+                return;
+            }
+
+            // C1 — Node 806 (秘法共鸣, 1..3): fires AFTER SendSpellCooldown (Spell.cpp:4149)
+            if (IsMageEvocationSpell(spellId))
+            {
+                uint8 r806 = 0;
+                if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_MAGE, 806, r806))
+                {
+                    std::size_t const idx = std::min<std::size_t>(r806, MageTimeweaver::EVOCATION_CD_REDUCTION_SEC.size()) - 1;
+                    uint32 const cdRedSec = MageTimeweaver::EVOCATION_CD_REDUCTION_SEC[idx];
+                    if (cdRedSec > 0)
+                        player->GetSpellHistory()->ModifyCooldown(spellId, -static_cast<int32>(cdRedSec * 1000u));
+                }
+                return;
+            }
+
+            // C1 — Node 808 (时空驱散, 1..5): fires AFTER SendSpellCooldown (Spell.cpp:4149)
+            if (spellId == Page4SpellIds::MAGE_CHRONO_PURIFY)
+            {
+                uint8 r808 = 0;
+                if (Page4EffectStateMgr::CheckEffectGuard(player, CLASS_MAGE, 808, r808))
+                {
+                    std::size_t const idx = std::min<std::size_t>(r808, MageTimeweaver::CHRONO_DISPEL_CD_REDUCTION_MS.size()) - 1;
+                    uint32 const cdRedMs = MageTimeweaver::CHRONO_DISPEL_CD_REDUCTION_MS[idx];
+                    if (cdRedMs > 0)
+                        player->GetSpellHistory()->ModifyCooldown(Page4SpellIds::MAGE_CHRONO_PURIFY, -static_cast<int32>(cdRedMs));
+                }
+            }
+        }
+    };
 }
 
 void AddSC_mod_page4_talent_effects()
@@ -3903,6 +4114,7 @@ void AddSC_mod_page4_talent_effects()
     using namespace Page4Talents;
 
     new Page4TalentUnitScript();
+    new Page4TalentSpellScript();
 
     // Batch 1 (Mage / DK / Shaman)
     RegisterSpellScript(spell_page4_mage_timeweaver_proc);
@@ -3910,6 +4122,7 @@ void AddSC_mod_page4_talent_effects()
 
     RegisterSpellScript(spell_page4_dk_bone_bolt);
     RegisterSpellScript(spell_page4_dk_plague_detonate);
+    RegisterSpellScript(spell_page4_dk_lich_bone_shield);
     RegisterSpellScript(spell_page4_dk_frostbone_lord);
 
     RegisterSpellScript(spell_page4_shaman_shield_pulse_proc);

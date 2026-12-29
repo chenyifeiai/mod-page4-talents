@@ -100,18 +100,45 @@ namespace Page4Talents
         116, 205, 837, 7322, 8406, 8407, 8408, 10179, 10180, 10181, 25304, 27071, 27072, 38697, 42841, 42842
     };
 
-    // Combined strictly sorted Mage conversion whitelist (4 + 13 + 3 + 16 = 36 exact IDs)
-    inline constexpr std::array<std::uint32_t, 36> MAGE_HEAL_CONV_WHITELIST_SPELL_IDS = {
-        116, 205, 837,
+    // 火球术 (Fireball, 16 ranks), 火焰冲击 (Fire Blast, 11 ranks), 灼烧 (Scorch, 11 ranks), 炎爆术 (Pyroblast, 12 ranks)
+    inline constexpr std::array<std::uint32_t, 11> MAGE_FIRE_BLAST_SPELL_IDS = {
+        2136, 2137, 2138, 8412, 8413, 10197, 10199, 27078, 27079, 42872, 42873
+    };
+    inline constexpr std::array<std::uint32_t, 11> MAGE_SCORCH_SPELL_IDS = {
+        2948, 8444, 8445, 8446, 10205, 10206, 10207, 27073, 27074, 42858, 42859
+    };
+
+    // Combined strictly sorted Mage conversion whitelist (36 Arcane/Frost + 50 Fire = 86 exact IDs)
+    inline constexpr std::array<std::uint32_t, 86> MAGE_HEAL_CONV_WHITELIST_SPELL_IDS = {
+        116, 133, 143, 145, 205, 837,
+        2136, 2137, 2138, 2948, 3140,
         7268, 7269, 7270, 7322,
-        8406, 8407, 8408, 8418, 8419,
-        10179, 10180, 10181, 10273, 10274,
-        25304, 25346, 27071, 27072, 27076,
-        30451, 38697, 38700, 38703,
-        42841, 42842, 42844, 42845,
-        42894, 42896, 42897,
+        8400, 8401, 8402, 8406, 8407, 8408, 8412, 8413, 8418, 8419,
+        8444, 8445, 8446,
+        10148, 10149, 10150, 10151, 10179, 10180, 10181,
+        10197, 10199, 10205, 10206, 10207, 10273, 10274,
+        11366, 12505, 12522, 12523, 12524, 12525, 12526, 18809,
+        25304, 25306, 25346,
+        27070, 27071, 27072, 27073, 27074, 27076, 27078, 27079, 27132,
+        30451, 33938, 38692, 38697, 38700, 38703,
+        42832, 42833, 42841, 42842, 42844, 42845,
+        42858, 42859, 42872, 42873, 42890, 42891, 42894, 42896, 42897,
         44425, 44780, 44781
     };
+
+    // P0 Per-Spell Weave Budget Weight: fixes Arcane Missiles 5x over-healing!
+    // Each Arcane Missiles sub-missile gets 20% of one cast budget (5 ticks = 1.00 total).
+    // Instant/short spells (Barrage, Fire Blast, Scorch) get 75%; standard casted spells get 100%.
+    constexpr double GetMageWeaveBudgetWeight(std::uint32_t spellId)
+    {
+        if (ContainsSpellIdBinary(MAGE_ARCANE_MISSILES_TRIGGER_SPELL_IDS, spellId))
+            return 0.20;
+        if (ContainsSpellIdBinary(MAGE_ARCANE_BARRAGE_SPELL_IDS, spellId)
+            || ContainsSpellIdBinary(MAGE_FIRE_BLAST_SPELL_IDS, spellId)
+            || ContainsSpellIdBinary(MAGE_SCORCH_SPELL_IDS, spellId))
+            return 0.75;
+        return 1.00;
+    }
 
     // 唤醒玩家版 (Evocation, step2b-3 verified from live Spell.dbc 49,971 rows,
     // sha256 1e91cbe101e36bc1e5dc11d8aaa5f8798c310f7b976e06cd94fd725b5b00fdfb):

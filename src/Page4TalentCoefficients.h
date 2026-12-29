@@ -61,9 +61,9 @@ namespace Page4Talents
         inline constexpr std::array<double, 3> FLOW_RHYTHM_MANA_COST_REDUCTION = { 0.08, 0.16, 0.24 };
         inline constexpr std::array<double, 3> FLOW_RHYTHM_K_CONV_BONUS = { 0.08, 0.16, 0.24 };
 
-        // §1.2 Node ③ 凝滞微盾 (0/2, 83124)
+        // §1.2 Node ③ 凝滞微盾 (0/3, 83124 — redistributed for 28-choose-20)
         inline constexpr std::uint32_t STASIS_SHIELD_DURATION_SEC = 6;
-        inline constexpr std::array<double, 2> STASIS_SHIELD_SP_COEFF = { 0.35, 0.70 };
+        inline constexpr std::array<double, 3> STASIS_SHIELD_SP_COEFF = { 0.24, 0.47, 0.70 };
         inline constexpr double STASIS_SHIELD_MAX_HP_PCT_PVE = 0.15;
         inline constexpr double STASIS_SHIELD_MAX_HP_PCT_PVP = 0.10;
 
@@ -79,18 +79,19 @@ namespace Page4Talents
         inline constexpr double WOUND_REWIND_CAP_MAX_HP_PCT_PVE = 0.25;
         inline constexpr double WOUND_REWIND_CAP_MAX_HP_PCT_PVP = 0.125;
 
-        // §1.2 Node ⑥ 秘法共鸣 (0/2, 83130)
-        inline constexpr std::array<std::uint32_t, 2> EVOCATION_CD_REDUCTION_SEC = { 45, 90 };
-        inline constexpr std::array<double, 2> EVOCATION_PULSE_MAX_HP_PCT = { 0.03, 0.06 };
+        // §1.2 Node ⑥ 秘法共鸣 (0/3, 83130 — redistributed for 28-choose-20)
+        inline constexpr std::array<std::uint32_t, 3> EVOCATION_CD_REDUCTION_SEC = { 30, 60, 90 };
+        inline constexpr std::array<double, 3> EVOCATION_PULSE_MAX_HP_PCT = { 0.02, 0.04, 0.06 };
 
-        // §1.2 Node ⑦ 加速沙漏 (0/3)
+        // §1.2 Node ⑦ 加速沙漏 (0/5 — redistributed for 7+9+10+2=28-choose-20)
         inline constexpr std::uint32_t HASTE_HOURGLASS_DURATION_SEC = 6;
-        inline constexpr std::array<double, 3> HASTE_HOURGLASS_HASTE_PVE = { 0.04, 0.08, 0.12 };
+        inline constexpr std::array<double, 5> HASTE_HOURGLASS_HASTE_PVE = { 0.024, 0.048, 0.072, 0.096, 0.12 };
         inline constexpr double HASTE_HOURGLASS_PVP_HASTE_MULT = 0.50;
-        inline constexpr std::array<double, 3> HASTE_HOURGLASS_HEALING_TAKEN = { 0.05, 0.10, 0.15 };
+        inline constexpr std::array<double, 5> HASTE_HOURGLASS_HEALING_TAKEN = { 0.03, 0.06, 0.09, 0.12, 0.15 };
 
-        // §1.2 Node ⑧ 时空驱散 (0/2, 83126)
+        // §1.2 Node ⑧ 时空驱散 (0/5 — r1: curse+poison, r2: +magic, r3..5: CD reduction)
         inline constexpr std::uint32_t CHRONO_DISPEL_CD_MS = 6000;
+        inline constexpr std::array<std::uint32_t, 5> CHRONO_DISPEL_CD_REDUCTION_MS = { 0, 0, 500, 1000, 1500 };
 
         // §1.2 Node ⑨ 时光回溯领域 (1/1, 83127)
         inline constexpr std::uint32_t REWIND_FIELD_CD_SEC = 120;
@@ -137,9 +138,9 @@ namespace Page4Talents
         inline constexpr std::array<double, 3> SOUL_INFUSION_COIL_RP_DISCOUNT = { 0.15, 0.30, 0.45 };
         inline constexpr std::uint32_t SOUL_INFUSION_ICD_MS = 3000;
 
-        // §2 Node ③ 冰骸缚足 (0/2, 83027)
+        // §2 Node ③ 冰骸缚足 (0/3, 83027 — redistributed for 28-choose-20)
         inline constexpr std::uint32_t BRITTLE_BONE_DURATION_SEC = 8;
-        inline constexpr std::array<double, 2> BRITTLE_BONE_BONUS_DMG = { 0.06, 0.12 };
+        inline constexpr std::array<double, 3> BRITTLE_BONE_BONUS_DMG = { 0.04, 0.08, 0.12 };
 
         // §2 Node ④ 疫病远爆 (0/3)
         inline constexpr double PLAGUE_DETONATE_RANGE_YARDS = 30.0;
@@ -153,17 +154,17 @@ namespace Page4Talents
         inline constexpr double SHATTER_VOLLEY_PVP_MULT = 0.35;
         inline constexpr std::array<double, 3> SHATTER_VOLLEY_ST_RP_REFUND = { 4.0, 7.0, 10.0 };
 
-        // §2 Node ⑥ 巫妖结界 (0/2, 83023)
+        // §2 Node ⑥ 巫妖结界 (0/3, 83023 — redistributed for 28-choose-20)
         inline constexpr std::uint32_t LICH_WARD_CD_SEC = 15;
         inline constexpr double LICH_WARD_RP_COST = 30.0;        // (03 §1.1)
-        inline constexpr std::array<double, 2> LICH_WARD_SP_COEFF = { 0.60, 1.10 };
+        inline constexpr std::array<double, 3> LICH_WARD_SP_COEFF = { 0.37, 0.73, 1.10 };
         inline constexpr double LICH_WARD_MAX_HP_PCT_PVE = 0.18;
         inline constexpr double LICH_WARD_MAX_HP_PCT_PVP = 0.12;
         inline constexpr double LICH_WARD_KNOCKBACK_YARDS = 6.0;
 
-        // §2 Node ⑦ 亡者主宰 (0/3, 83028)
-        inline constexpr std::array<double, 3> MASTER_DEAD_GHOUL_ASPD = { 0.10, 0.20, 0.30 };
-        inline constexpr std::array<double, 3> MASTER_DEAD_THREAT_SHARE = { 0.08, 0.14, 0.20 };
+        // §2 Node ⑦ 亡者主宰 (0/5, 83028 — redistributed for 28-choose-20)
+        inline constexpr std::array<double, 5> MASTER_DEAD_GHOUL_ASPD = { 0.06, 0.12, 0.18, 0.24, 0.30 };
+        inline constexpr std::array<double, 5> MASTER_DEAD_THREAT_SHARE = { 0.04, 0.08, 0.12, 0.16, 0.20 };
 
         // §2 Node ⑨ 霜骸领主 (1/1, 83024)
         inline constexpr std::uint32_t FROSTBONE_LORD_CD_SEC = 60;
@@ -218,9 +219,9 @@ namespace Page4Talents
         inline constexpr std::array<double, 3> STONESKIN_PULSE_MAX_HP = { 0.04, 0.08, 0.12 };
         inline constexpr std::array<double, 3> STONESKIN_PULSE_PHYS_DR = { 0.03, 0.06, 0.09 };
 
-        // §3 Node ③ 盾脉雷震 (0/2, 83223)
+        // §3 Node ③ 盾脉雷震 (0/3, 83223 — redistributed for 28-choose-20)
         inline constexpr std::uint32_t SHIELD_PULSE_ICD_MS = 1500;
-        inline constexpr std::array<double, 2> SHIELD_PULSE_MANA_PCT = { 0.015, 0.030 };
+        inline constexpr std::array<double, 3> SHIELD_PULSE_MANA_PCT = { 0.010, 0.020, 0.030 };
 
         // §3 Node ④ 地裂震荡 (0/3, 83224)
         inline constexpr double EARTH_SHATTER_RADIUS_YARDS = 8.0;
@@ -242,20 +243,20 @@ namespace Page4Talents
         inline constexpr double SELF_EARTH_SHIELD_AP_RATIO = 0.30;
         inline constexpr std::uint32_t SELF_EARTH_SHIELD_ICD_MS = 3500;
 
-        // §3 Node ⑥ 石爪壁垒 (0/2, 83226)
+        // §3 Node ⑥ 石爪壁垒 (0/3, 83226 — redistributed for 28-choose-20)
         inline constexpr std::uint32_t STONECLAW_BULWARK_CD_SEC = 20;
-        inline constexpr std::array<double, 2> STONECLAW_BULWARK_AP_COEFF = { 1.20, 2.20 };
+        inline constexpr std::array<double, 3> STONECLAW_BULWARK_AP_COEFF = { 0.73, 1.47, 2.20 };
         inline constexpr double STONECLAW_BULWARK_MAX_HP_PCT_PVE = 0.22;
         inline constexpr double STONECLAW_BULWARK_MAX_HP_PCT_PVP = 0.12;
 
-        // §3 Node ⑦ 漩涡磐石桥 (0/3)
-        inline constexpr std::array<double, 3> MAELSTROM_HIT_PROC_CHANCE = { 0.25, 0.40, 0.55 };
+        // §3 Node ⑦ 漩涡磐石桥 (0/5 — redistributed for 28-choose-20)
+        inline constexpr std::array<double, 5> MAELSTROM_HIT_PROC_CHANCE = { 0.11, 0.22, 0.33, 0.44, 0.55 };
         inline constexpr std::uint32_t MAELSTROM_HIT_PROC_ICD_MS = 2000;
         inline constexpr std::uint8_t MAELSTROM_FULL_STACKS = 5;
         inline constexpr std::uint32_t MAELSTROM_WAVE_ARMOR_DURATION_SEC = 4;
         inline constexpr double MAELSTROM_WAVE_ARMOR_BONUS = 0.15;
 
-        // §3 Node ⑧ 震地拉扯 (0/2)
+        // §3 Node ⑧ 震地拉扯 (0/5)
         inline constexpr std::uint32_t TREMOR_PULL_SILENCE_SEC = 2;
         inline constexpr std::uint32_t TREMOR_PULL_TARGET_ICD_SEC = 15;
 
@@ -295,12 +296,12 @@ namespace Page4Talents
         inline constexpr std::uint32_t COMBO_RESET_ICD_MS = 6000;
         inline constexpr int32_t COMBO_RESET_RAGE_GAIN_INTERNAL = 50; // 5 Rage
         inline constexpr std::array<double, 3> ARMOR_REND_AP_COEFF = { 0.12, 0.24, 0.36 };
-        inline constexpr std::array<double, 2> SHIELDBREAKER_AP_COEFF = { 0.55, 0.80 };
-        inline constexpr std::array<double, 2> SHATTERED_GUARD_BONUS_DMG = { 0.04, 0.08 };
-        inline constexpr std::array<double, 3> BLOODSAND_HEAL_MAX_HP_PCT = { 0.01, 0.02, 0.03 };
-        inline constexpr std::array<int32_t, 3> BLOODSAND_RAGE_INTERNAL = { 20, 40, 60 };
+        inline constexpr std::array<double, 3> SHIELDBREAKER_AP_COEFF = { 0.27, 0.53, 0.80 };
+        inline constexpr std::array<double, 3> SHATTERED_GUARD_BONUS_DMG = { 0.027, 0.053, 0.08 };
+        inline constexpr std::array<double, 5> BLOODSAND_HEAL_MAX_HP_PCT = { 0.006, 0.012, 0.018, 0.024, 0.03 };
+        inline constexpr std::array<int32_t, 5> BLOODSAND_RAGE_INTERNAL = { 12, 24, 36, 48, 60 };
         inline constexpr std::uint32_t BLOODSAND_ICD_MS = 3000;
-        inline constexpr std::array<double, 2> SHIELDWAVE_BONUS_DMG = { 0.25, 0.50 };
+        inline constexpr std::array<double, 5> SHIELDWAVE_BONUS_DMG = { 0.10, 0.20, 0.30, 0.40, 0.50 };
         inline constexpr double SPARTAN_CRY_DMG_BONUS = 0.20;
         inline constexpr double SPARTAN_CRY_DMG_TAKEN_PENALTY = 0.10;
         inline constexpr int32_t BANNER_INITIAL_RAGE_INTERNAL = 300; // 30 Rage
@@ -316,14 +317,15 @@ namespace Page4Talents
         inline constexpr double MELEE_SIGNATURE_PENALTY = 0.45;
         inline constexpr double PVP_HOLY_DMG_PENALTY = 0.08;
         inline constexpr std::array<double, 3> BOWSTRING_MANA_REFUND_PCT = { 0.01, 0.02, 0.03 };
-        inline constexpr std::array<double, 2> PRISMATIC_SHARD_RATIO = { 0.25, 0.50 };
+        inline constexpr std::array<double, 3> PRISMATIC_SHARD_RATIO = { 0.17, 0.33, 0.50 };
         inline constexpr std::array<double, 3> DISTANT_JUDICATOR_DMG_BONUS = { 0.08, 0.16, 0.24 };
         inline constexpr std::array<double, 3> DISTANT_JUDICATOR_EXO_RESET_CHANCE = { 0.35, 0.70, 1.00 };
         inline constexpr std::array<double, 3> BRAND_PER_STACK_BONUS = { 0.03, 0.05, 0.07 };
-        inline constexpr std::array<double, 2> DAWNBREAKER_SP_COEFF = { 0.65, 0.95 };
+        inline constexpr std::array<double, 3> DAWNBREAKER_SP_COEFF = { 0.32, 0.63, 0.95 };
+        inline constexpr std::array<double, 3> DAWNBREAKER_MANA_RESTORE_PCT = { 0.013, 0.027, 0.04 };
         inline constexpr double DAWNBREAKER_3STACK_DETONATE_MULT = 0.45;
-        inline constexpr std::array<double, 3> HALO_FAR_DMG_BONUS = { 0.04, 0.08, 0.12 };
-        inline constexpr std::array<double, 2> AEGIS_SHIELD_SP_COEFF = { 0.45, 0.90 };
+        inline constexpr std::array<double, 5> HALO_FAR_DMG_BONUS = { 0.024, 0.048, 0.072, 0.096, 0.12 };
+        inline constexpr std::array<double, 5> AEGIS_SHIELD_SP_COEFF = { 0.18, 0.36, 0.54, 0.72, 0.90 };
         inline constexpr double AEGIS_SHIELD_MAX_HP_CAP = 0.16;
         inline constexpr std::uint32_t AEGIS_ICD_MS = 12000;
         inline constexpr double BOMBARDMENT_SP_COEFF = 0.95;
@@ -341,14 +343,14 @@ namespace Page4Talents
         inline constexpr double FLANKING_PET_SYNERGY_BONUS = 0.15;
         inline constexpr std::array<double, 3> FERAL_SYNERGY_DMG_BONUS = { 0.06, 0.12, 0.18 };
         inline constexpr std::array<double, 3> FERAL_SYNERGY_HEAL_PCT = { 0.015, 0.030, 0.045 };
-        inline constexpr std::array<double, 2> RANGER_HIDE_DR = { 0.05, 0.10 };
+        inline constexpr std::array<double, 3> RANGER_HIDE_DR = { 0.035, 0.07, 0.10 };
         inline constexpr std::array<double, 3> RENDING_BONUS_AP_COEFF = { 0.15, 0.30, 0.45 };
         inline constexpr std::array<double, 3> PACK_ECHO_RESET_CHANCE = { 0.20, 0.35, 0.50 };
         inline constexpr std::uint32_t PACK_ECHO_ICD_MS = 4000;
-        inline constexpr std::array<double, 2> WILD_CLEAVE_AP_COEFF = { 0.42, 0.62 };
-        inline constexpr std::array<double, 2> WILD_CLEAVE_PET_HEAL_PCT = { 0.05, 0.10 };
-        inline constexpr std::array<double, 3> BLOODLINE_NEAR_BONUS = { 0.04, 0.08, 0.12 };
-        inline constexpr std::array<double, 2> COUNTERSTRIKE_SHIELD_MAX_HP_PCT = { 0.10, 0.20 };
+        inline constexpr std::array<double, 3> WILD_CLEAVE_AP_COEFF = { 0.22, 0.42, 0.62 };
+        inline constexpr std::array<double, 3> WILD_CLEAVE_PET_HEAL_PCT = { 0.035, 0.07, 0.10 };
+        inline constexpr std::array<double, 5> BLOODLINE_NEAR_BONUS = { 0.025, 0.05, 0.075, 0.10, 0.12 };
+        inline constexpr std::array<double, 5> COUNTERSTRIKE_SHIELD_MAX_HP_PCT = { 0.04, 0.08, 0.12, 0.16, 0.20 };
         inline constexpr double MOKNATHAL_ROAR_DMG_BONUS = 0.15;
         inline constexpr double STAMPEDE_AP_COEFF = 0.70;
     }
@@ -361,17 +363,17 @@ namespace Page4Talents
         inline constexpr double THREAT_MULT_CAP = 2.60;
         inline constexpr std::array<double, 3> SWORDHEART_EXTRA_DR = { 0.03, 0.06, 0.09 };
         inline constexpr std::array<double, 3> SWORDHEART_HEAL_TAKEN_BONUS = { 0.03, 0.06, 0.09 };
-        inline constexpr std::array<int32_t, 2> RIPOSTE_ENERGY_GAIN = { 5, 10 };
+        inline constexpr std::array<int32_t, 3> RIPOSTE_ENERGY_GAIN = { 3, 7, 10 };
         inline constexpr std::uint32_t RIPOSTE_ICD_MS = 2000;
         inline constexpr std::array<int32_t, 3> WHIRLING_FOK_ENERGY_REFUND = { 5, 10, 15 };
         inline constexpr std::array<double, 3> WHIRLING_EXTRA_THREAT = { 0.20, 0.35, 0.50 };
         inline constexpr std::array<double, 3> BLADE_WARD_AP_COEFF = { 0.90, 1.30, 1.70 };
         inline constexpr double BLADE_WARD_MAX_HP_CAP_PVE = 0.22;
         inline constexpr double BLADE_WARD_MAX_HP_CAP_PVP = 0.12;
-        inline constexpr std::array<double, 2> FEINT_STAGGER_DR = { 0.08, 0.16 };
-        inline constexpr std::array<double, 2> THROAT_SEAL_SPELL_DR = { 0.08, 0.15 };
+        inline constexpr std::array<double, 3> FEINT_STAGGER_DR = { 0.053, 0.107, 0.16 };
+        inline constexpr std::array<double, 5> THROAT_SEAL_SPELL_DR = { 0.03, 0.06, 0.09, 0.12, 0.15 };
         inline constexpr std::uint32_t THROAT_SEAL_DURATION_MS = 6000;
-        inline constexpr std::array<double, 3> BLOOD_DANCE_HEAL_PCT = { 0.012, 0.024, 0.036 };
+        inline constexpr std::array<double, 5> BLOOD_DANCE_HEAL_PCT = { 0.0072, 0.0144, 0.0216, 0.0288, 0.036 };
         inline constexpr std::uint32_t BLOOD_DANCE_ICD_MS = 3000;
         inline constexpr double SELFHEAL_CAP_60S_PCT = 0.45;
         inline constexpr double PHANTOM_MIRAGE_DR = 0.35;
@@ -390,15 +392,16 @@ namespace Page4Talents
         inline constexpr double SERAPHIC_SPEAR_HF_BURST_MULT = 0.35;
         inline constexpr std::array<double, 3> CANTICLE_MANA_PCT = { 0.01, 0.02, 0.03 };
         inline constexpr std::uint32_t CANTICLE_ICD_MS = 3000;
-        inline constexpr std::array<double, 2> FEATHER_SHIELD_SP_COEFF = { 0.25, 0.50 };
+        inline constexpr std::array<double, 3> FEATHER_SHIELD_SP_COEFF = { 0.17, 0.33, 0.50 };
         inline constexpr std::uint32_t FEATHER_ICD_MS = 10000;
         inline constexpr std::array<double, 3> WILDFIRE_BURN_SP_COEFF = { 0.18, 0.32, 0.46 };
         inline constexpr std::array<double, 3> PENANCE_BONUS_DMG = { 0.12, 0.24, 0.36 };
         inline constexpr std::array<double, 3> PENANCE_RESET_SPEAR_CHANCE = { 0.35, 0.70, 1.00 };
-        inline constexpr std::array<double, 2> CHASTISE_NOVA_SP_COEFF = { 0.55, 0.80 };
-        inline constexpr std::array<double, 3> SURGE_PROC_CHANCE = { 0.15, 0.30, 0.45 };
+        inline constexpr std::array<double, 3> CHASTISE_NOVA_SP_COEFF = { 0.27, 0.53, 0.80 };
+        inline constexpr std::array<double, 5> SURGE_PROC_CHANCE = { 0.09, 0.18, 0.27, 0.36, 0.45 };
         inline constexpr double SURGE_NEXT_SMITE_BONUS = 0.25;
-        inline constexpr std::array<double, 2> SANCTITY_EXECUTE_BONUS = { 0.15, 0.30 };
+        inline constexpr std::array<double, 5> SANCTITY_EXECUTE_BONUS = { 0.06, 0.12, 0.18, 0.24, 0.30 };
+        inline constexpr std::array<double, 5> SANCTITY_THREAT_REDUCTION = { 0.08, 0.16, 0.24, 0.32, 0.40 };
         inline constexpr double SIX_WINGED_DMG_BONUS = 0.22;
         inline constexpr double PILLAR_SP_COEFF = 1.00;
         inline constexpr double PILLAR_MANA_RESTORE_PCT = 0.12;
@@ -415,17 +418,18 @@ namespace Page4Talents
         inline constexpr double DEMONIC_SLASH_SP_COEFF = 0.38;
         inline constexpr std::array<double, 3> CARAPACE_EXTRA_DR = { 0.03, 0.06, 0.09 };
         inline constexpr std::array<double, 3> CARAPACE_HEAL_TAKEN_BONUS = { 0.03, 0.06, 0.09 };
-        inline constexpr std::array<double, 2> FELBLOOD_MANA_PCT = { 0.015, 0.030 };
+        inline constexpr std::array<double, 3> FELBLOOD_MANA_PCT = { 0.010, 0.020, 0.030 };
         inline constexpr std::uint32_t FELBLOOD_ICD_MS = 2000;
         inline constexpr double MANA_CAP_60S_PCT = 0.28;
         inline constexpr std::array<double, 3> NETHERFIRE_EXTRA_THREAT = { 0.20, 0.35, 0.50 };
         inline constexpr std::array<double, 3> SOUL_LEECH_HEAL_PCT = { 0.008, 0.016, 0.024 };
         inline constexpr std::uint32_t SOUL_LEECH_ICD_MS = 2500;
         inline constexpr double SELFHEAL_CAP_60S_PCT = 0.45;
-        inline constexpr std::array<double, 2> FEL_WARD_SP_COEFF = { 0.75, 1.35 };
+        inline constexpr std::array<double, 3> FEL_WARD_SP_COEFF = { 0.45, 0.90, 1.35 };
         inline constexpr double FEL_WARD_MAX_HP_CAP_PVE = 0.22;
         inline constexpr double FEL_WARD_MAX_HP_CAP_PVP = 0.12;
-        inline constexpr std::array<double, 3> SYMBIOSIS_PET_DR = { 0.04, 0.08, 0.12 };
+        inline constexpr std::array<double, 5> SYMBIOSIS_PET_DR = { 0.024, 0.048, 0.072, 0.096, 0.12 };
+        inline constexpr std::array<double, 5> DEMONSCALE_BARRIER_SP_COEFF = { 0.11, 0.22, 0.33, 0.44, 0.55 };
         inline constexpr double ABYSSAL_BULWARK_DR = 0.35;
         inline constexpr double VOIDLORD_INSTANT_HEAL_PVE = 0.25;
         inline constexpr double VOIDLORD_INSTANT_HEAL_PVP = 0.125;
@@ -444,14 +448,15 @@ namespace Page4Talents
         inline constexpr double PENALIZED_DIRECT_CUT = 0.20; // Starfire / Shred / Mangle (Cat) -20%
         inline constexpr double PVP_DMG_PENALTY = 0.08;
         inline constexpr std::array<int32_t, 3> ROOTS_CD_REDUCE_MS = { 500, 1000, 1500 };
-        inline constexpr std::array<double, 2> BRAMBLE_BARK_DR = { 0.04, 0.08 };
+        inline constexpr std::array<double, 3> BRAMBLE_BARK_DR = { 0.027, 0.053, 0.08 };
         inline constexpr std::array<double, 3> SPORE_DETONATE_SP_COEFF = { 0.16, 0.28, 0.40 };
         inline constexpr std::uint32_t SPORE_ICD_MS = 3000;
         inline constexpr std::array<double, 3> SYMBIOSIS_NATURE_BONUS = { 0.04, 0.08, 0.12 };
         inline constexpr std::array<double, 3> SYMBIOSIS_MANA_PCT = { 0.01, 0.02, 0.03 };
-        inline constexpr std::array<double, 2> EXPLOSIVE_BRAMBLES_SP_COEFF = { 0.55, 0.80 };
-        inline constexpr std::array<double, 3> GROVE_PHALANX_TREANT_BONUS = { 0.15, 0.30, 0.45 };
-        inline constexpr std::array<double, 2> VERDANT_SAP_HEAL_SP_COEFF = { 0.25, 0.50 };
+        inline constexpr std::array<double, 3> EXPLOSIVE_BRAMBLES_SP_COEFF = { 0.27, 0.53, 0.80 };
+        inline constexpr std::array<double, 3> EXPLOSIVE_BRAMBLES_INSECT_BONUS = { 0.05, 0.10, 0.15 };
+        inline constexpr std::array<double, 5> GROVE_PHALANX_TREANT_BONUS = { 0.09, 0.18, 0.27, 0.36, 0.45 };
+        inline constexpr std::array<double, 5> VERDANT_SAP_HEAL_SP_COEFF = { 0.10, 0.20, 0.30, 0.40, 0.50 };
         inline constexpr std::uint32_t VERDANT_SAP_ICD_MS = 4000;
         inline constexpr double AVATAR_NATURE_DMG_BONUS = 0.20;
         inline constexpr double IRONBARK_DR = 0.25;

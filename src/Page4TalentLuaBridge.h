@@ -133,16 +133,18 @@ namespace Page4Talents
             return snap;
         }
 
-        // Level unlock gates (mirror Page4TalentLedger.cpp:446-463, finalized #944 / #945)
+        // Level unlock gates (P0 Pilot-scoped: mirror Page4TalentLedger.cpp)
+        uint8 const previewLv = GetPage4PreviewLevel(in.classId);
+        uint8 const unlockLv = GetPage4UnlockLevel(in.classId);
         if (in.classId == CLASS_DEATH_KNIGHT)
         {
             snap.isPreviewOnly = false;
-            snap.isUnlocked = (in.level >= PAGE4_DK_UNLOCK_LEVEL);
+            snap.isUnlocked = (in.level >= unlockLv);
         }
         else
         {
-            snap.isPreviewOnly = (in.level >= PAGE4_REGULAR_PREVIEW_LEVEL && in.level < PAGE4_REGULAR_UNLOCK_LEVEL);
-            snap.isUnlocked = (in.level >= PAGE4_REGULAR_UNLOCK_LEVEL);
+            snap.isPreviewOnly = (in.level >= previewLv && in.level < unlockLv);
+            snap.isUnlocked = (in.level >= unlockLv);
         }
 
         auto rankOf = [activeSpecRanks](uint16 nodeId) -> uint8

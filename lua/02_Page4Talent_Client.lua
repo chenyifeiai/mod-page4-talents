@@ -356,7 +356,8 @@ local function showNodeTooltip(btn)
 
     if isActiveGrp then
         if s and (not s.isUnlocked or s.isPreviewOnly) then
-            local reqLv = (getPlayerClassId() == 6) and ((C and C.DK_UNLOCK_LEVEL) or 55) or ((C and C.UNLOCK_LEVEL) or 30)
+            local clsId = getPlayerClassId()
+            local reqLv = (C and C.GetUnlockLevel and C.GetUnlockLevel(clsId)) or ((clsId == 6) and 55 or 30)
             GameTooltip:AddLine(string.format("需要等级 %d", reqLv), 1.0, 0.1, 0.1)
         end
         if page4Used < reqPts then
@@ -751,7 +752,8 @@ local function renderPage4NativeView()
         HintBanner:SetText("|cffFF5555已投点数超出预算，找职业训练师洗天赋即可恢复|r")
         HintBanner:Show()
     elseif s and (not s.isUnlocked or s.isPreviewOnly) then
-        local reqLv = (getPlayerClassId() == 6) and ((C.DK_UNLOCK_LEVEL) or 55) or ((C.UNLOCK_LEVEL) or 30)
+        local clsId = getPlayerClassId()
+        local reqLv = (C and C.GetUnlockLevel and C.GetUnlockLevel(clsId)) or ((clsId == 6) and 55 or 30)
         HintBanner:SetText(string.format("|cffFFD200满 %d 级开放加点（上限 %d 点，与前三系共用总点数）|r", reqLv, C.MAX_POINTS or 20))
         HintBanner:Show()
     else

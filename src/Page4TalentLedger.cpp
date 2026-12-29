@@ -412,20 +412,20 @@ namespace Page4Talents
         if (node->classId != player->getClass())
             return Page4LearnError::WRONG_CLASS;
 
-        // Level unlock gates (finalized #944 / #945):
-        //   Regular classes: <20 locked, 20..29 preview-only (gray, no spending), >=30 unlocked.
-        //   Death Knight:    <55 locked, >=55 unlocked on birth (NOT blocked by regular level-30 gate).
+        // Level unlock gates (P0 Pilot-scoped: Hunter & Mage 15/20, other 7 regular classes 20/30, DK 55)
         uint8 const level = player->GetLevel();
+        uint8 const previewLv = GetPage4PreviewLevel(player->getClass());
+        uint8 const unlockLv = GetPage4UnlockLevel(player->getClass());
         if (player->getClass() == CLASS_DEATH_KNIGHT)
         {
-            if (level < PAGE4_DK_UNLOCK_LEVEL)
+            if (level < unlockLv)
                 return Page4LearnError::LEVEL_LOCKED;
         }
         else
         {
-            if (level < PAGE4_REGULAR_PREVIEW_LEVEL)
+            if (level < previewLv)
                 return Page4LearnError::LEVEL_LOCKED;
-            if (level < PAGE4_REGULAR_UNLOCK_LEVEL)
+            if (level < unlockLv)
                 return Page4LearnError::LEVEL_LOCKED_PREVIEW;
         }
 

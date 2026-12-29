@@ -33,13 +33,28 @@ namespace Page4Talents
     constexpr uint8 PAGE4_MAX_SPEC_SLOTS = 2;
     // Per-spec total Page 4 point cap (#932 / #937)
     constexpr uint8 PAGE4_MAX_TOTAL_POINTS = 20;
-    // Regular class preview / unlock levels (#932 / #937)
-    constexpr uint8 PAGE4_REGULAR_PREVIEW_LEVEL = 20;
-    constexpr uint8 PAGE4_REGULAR_UNLOCK_LEVEL = 30;
+    // Regular class preview / unlock levels (all 9 regular classes at 15/20; Fusion 2.0 full rollout)
+    constexpr uint8 PAGE4_REGULAR_PREVIEW_LEVEL = 15;
+    constexpr uint8 PAGE4_REGULAR_UNLOCK_LEVEL = 20;
     // Death Knight birth unlock level (#937)
     constexpr uint8 PAGE4_DK_UNLOCK_LEVEL = 55;
     // Tier unlock thresholds: T1=0, T2=5, T3=10, T4=15 (#932 / #937)
     constexpr std::array<uint8, 4> PAGE4_TIER_REQ = { 0, 5, 10, 15 };
+
+    // Full-Roster Unlock Helpers (All 9 regular classes 15/20; Death Knight 55/55)
+    constexpr uint8 GetPage4PreviewLevel(uint8 classId)
+    {
+        if (classId == CLASS_DEATH_KNIGHT)
+            return PAGE4_DK_UNLOCK_LEVEL;
+        return PAGE4_REGULAR_PREVIEW_LEVEL;
+    }
+
+    constexpr uint8 GetPage4UnlockLevel(uint8 classId)
+    {
+        if (classId == CLASS_DEATH_KNIGHT)
+            return PAGE4_DK_UNLOCK_LEVEL;
+        return PAGE4_REGULAR_UNLOCK_LEVEL;
+    }
 
     // Stable node_id encoding: classId * 100 + slotIndex (slotIndex 1..10)
     // Class IDs verified from core SharedDefines.h:131-133:
@@ -122,123 +137,123 @@ namespace Page4Talents
     // Note: prereqMinRank is finalized at 1 for all prereqs (#944/#945); pacing enforced by tier thresholds (T2=5, T3=10, T4=15).
     // Note: effectSpellId backfilled 100/100 with 1:1 passive tracking aura IDs (compile-time checked against Page4SpellIds).
     inline constexpr std::array<Page4NodeDef, 100> PAGE4_NODES = { {
-        // ---- Warrior (CLASS_WARRIOR = 1): 角斗士 ----
+        // ---- Warrior (CLASS_WARRIOR = 1): 角斗士 (Fusion 2.0: 7+9+10+2 = 28-choose-20, dual capstone excl!) ----
         { 101, CLASS_WARRIOR,  1, 1,  0, 1,   0, 0,   0, "角斗誓约",     83301 },
-        { 102, CLASS_WARRIOR,  2, 1,  0, 3,   0, 0,   0, "重盾专精",     83302 },
-        { 103, CLASS_WARRIOR,  3, 1,  0, 2,   0, 0,   0, "铁血步法",     83303 },
+        { 102, CLASS_WARRIOR,  2, 1,  0, 3, 101, 1,   0, "重盾专精",     83302 },
+        { 103, CLASS_WARRIOR,  3, 1,  0, 3, 101, 1,   0, "铁血步法",     83303 },
         { 104, CLASS_WARRIOR,  4, 2,  5, 3, 101, 1,   0, "连环盾击",     83304 },
         { 105, CLASS_WARRIOR,  5, 2,  5, 3, 101, 1,   0, "裂甲盾缘",     83305 },
-        { 106, CLASS_WARRIOR,  6, 2,  5, 2,   0, 0,   0, "碎盾重击",     83306 },
-        { 107, CLASS_WARRIOR,  7, 3, 10, 3, 104, 1,   0, "血沙斗气",     83307 },
-        { 108, CLASS_WARRIOR,  8, 3, 10, 2, 105, 1,   0, "震荡盾波",     83308 },
+        { 106, CLASS_WARRIOR,  6, 2,  5, 3, 101, 1,   0, "碎盾重击",     83306 },
+        { 107, CLASS_WARRIOR,  7, 3, 10, 5, 104, 1,   0, "血沙斗气",     83307 },
+        { 108, CLASS_WARRIOR,  8, 3, 10, 5, 105, 1,   0, "震荡盾波",     83308 },
         { 109, CLASS_WARRIOR,  9, 4, 15, 1, 107, 1, 110, "斯巴达战吼",   83309 },
         { 110, CLASS_WARRIOR, 10, 4, 15, 1, 108, 1, 109, "决斗旌旗",     83310 },
 
-        // ---- Paladin (CLASS_PALADIN = 2): 神圣裁决 ----
+        // ---- Paladin (CLASS_PALADIN = 2): 神圣裁决 (Fusion 2.0: 7+9+10+2 = 28-choose-20, dual capstone excl!) ----
         { 201, CLASS_PALADIN,  1, 1,  0, 1,   0, 0,   0, "裁决圣典",     83401 },
-        { 202, CLASS_PALADIN,  2, 1,  0, 3,   0, 0,   0, "圣火箭弦",     83402 },
-        { 203, CLASS_PALADIN,  3, 1,  0, 2,   0, 0,   0, "光棱折射",     83403 },
+        { 202, CLASS_PALADIN,  2, 1,  0, 3, 201, 1,   0, "圣火箭弦",     83402 },
+        { 203, CLASS_PALADIN,  3, 1,  0, 3, 201, 1,   0, "光棱折射",     83403 },
         { 204, CLASS_PALADIN,  4, 2,  5, 3, 201, 1,   0, "远距审判官",   83404 },
         { 205, CLASS_PALADIN,  5, 2,  5, 3, 201, 1,   0, "烙印贯通",     83405 },
-        { 206, CLASS_PALADIN,  6, 2,  5, 2,   0, 0,   0, "破晓圣枪",     83406 },
-        { 207, CLASS_PALADIN,  7, 3, 10, 3, 204, 1,   0, "圣辉共鸣",     83407 },
-        { 208, CLASS_PALADIN,  8, 3, 10, 2, 205, 1,   0, "光盾护体",     83408 },
+        { 206, CLASS_PALADIN,  6, 2,  5, 3, 201, 1,   0, "破晓圣枪",     83406 },
+        { 207, CLASS_PALADIN,  7, 3, 10, 5, 204, 1,   0, "圣辉共鸣",     83407 },
+        { 208, CLASS_PALADIN,  8, 3, 10, 5, 205, 1,   0, "光盾护体",     83408 },
         { 209, CLASS_PALADIN,  9, 4, 15, 1, 207, 1, 210, "天罚光炮",     83409 },
         { 210, CLASS_PALADIN, 10, 4, 15, 1, 208, 1, 209, "大审判官形态", 83410 },
 
-        // ---- Hunter (CLASS_HUNTER = 3): 兽王游侠 ----
+        // ---- Hunter (CLASS_HUNTER = 3): 兽王游侠 (Fusion 2.0: 7+9+10+2 = 28-choose-20, dual capstone excl!) ----
         { 301, CLASS_HUNTER,  1, 1,  0, 1,   0, 0,   0, "莫克纳萨双刃", 83501 },
-        { 302, CLASS_HUNTER,  2, 1,  0, 3,   0, 0,   0, "野性合击",     83502 },
-        { 303, CLASS_HUNTER,  3, 1,  0, 2,   0, 0,   0, "游侠韧皮",     83503 },
+        { 302, CLASS_HUNTER,  2, 1,  0, 3, 301, 1,   0, "野性合击",     83502 },
+        { 303, CLASS_HUNTER,  3, 1,  0, 3, 301, 1,   0, "游侠韧皮",     83503 },
         { 304, CLASS_HUNTER,  4, 2,  5, 3, 301, 1,   0, "撕裂双爪",     83504 },
         { 305, CLASS_HUNTER,  5, 2,  5, 3, 301, 1,   0, "兽群呼应",     83505 },
-        { 306, CLASS_HUNTER,  6, 2,  5, 2,   0, 0,   0, "荒野旋斩",     83506 },
-        { 307, CLASS_HUNTER,  7, 3, 10, 3, 304, 1,   0, "血脉狂猎",     83507 },
-        { 308, CLASS_HUNTER,  8, 3, 10, 2, 305, 1,   0, "猎手反击",     83508 },
+        { 306, CLASS_HUNTER,  6, 2,  5, 3, 301, 1,   0, "荒野旋斩",     83506 },
+        { 307, CLASS_HUNTER,  7, 3, 10, 5, 304, 1,   0, "血脉狂猎",     83507 },
+        { 308, CLASS_HUNTER,  8, 3, 10, 5, 305, 1,   0, "猎手反击",     83508 },
         { 309, CLASS_HUNTER,  9, 4, 15, 1, 307, 1, 310, "雷克萨战嚎",   83509 },
         { 310, CLASS_HUNTER, 10, 4, 15, 1, 308, 1, 309, "荒野奔袭",     83510 },
 
-        // ---- Rogue (CLASS_ROGUE = 4): 影剑客 ----
+        // ---- Rogue (CLASS_ROGUE = 4): 影剑客 (Fusion 2.0: 7+9+10+2 = 28-choose-20, dual capstone excl!) ----
         { 401, CLASS_ROGUE,  1, 1,  0, 1,   0, 0,   0, "影剑盟约",     83601 },
-        { 402, CLASS_ROGUE,  2, 1,  0, 3,   0, 0,   0, "剑心铁骨",     83602 },
-        { 403, CLASS_ROGUE,  3, 1,  0, 2,   0, 0,   0, "借力回气",     83603 },
+        { 402, CLASS_ROGUE,  2, 1,  0, 3, 401, 1,   0, "剑心铁骨",     83602 },
+        { 403, CLASS_ROGUE,  3, 1,  0, 3, 401, 1,   0, "借力回气",     83603 },
         { 404, CLASS_ROGUE,  4, 2,  5, 3, 401, 1,   0, "旋刃群嘲",     83604 },
         { 405, CLASS_ROGUE,  5, 2,  5, 3, 401, 1,   0, "剑幕护盾",     83605 },
-        { 406, CLASS_ROGUE,  6, 2,  5, 2,   0, 0,   0, "影步卸力",     83606 },
-        { 407, CLASS_ROGUE,  7, 3, 10, 3, 404, 1,   0, "饮血剑舞",     83607 },
-        { 408, CLASS_ROGUE,  8, 3, 10, 2, 405, 1,   0, "封喉截脉",     83608 },
+        { 406, CLASS_ROGUE,  6, 2,  5, 3, 401, 1,   0, "影步卸力",     83606 },
+        { 407, CLASS_ROGUE,  7, 3, 10, 5, 404, 1,   0, "饮血剑舞",     83607 },
+        { 408, CLASS_ROGUE,  8, 3, 10, 5, 405, 1,   0, "封喉截脉",     83608 },
         { 409, CLASS_ROGUE,  9, 4, 15, 1, 407, 1, 410, "幻影残像",     83609 },
         { 410, CLASS_ROGUE, 10, 4, 15, 1, 408, 1, 409, "赤红剑域",     83610 },
 
-        // ---- Priest (CLASS_PRIEST = 5): 炽天使 ----
+        // ---- Priest (CLASS_PRIEST = 5): 炽天使 (Fusion 2.0: 7+9+10+2 = 28-choose-20, dual capstone excl!) ----
         { 501, CLASS_PRIEST,  1, 1,  0, 1,   0, 0,   0, "炽天圣约",     83701 },
-        { 502, CLASS_PRIEST,  2, 1,  0, 3,   0, 0,   0, "圣言咏唱",     83702 },
-        { 503, CLASS_PRIEST,  3, 1,  0, 2,   0, 0,   0, "光羽护身",     83703 },
+        { 502, CLASS_PRIEST,  2, 1,  0, 3, 501, 1,   0, "圣言咏唱",     83702 },
+        { 503, CLASS_PRIEST,  3, 1,  0, 3, 501, 1,   0, "光羽护身",     83703 },
         { 504, CLASS_PRIEST,  4, 2,  5, 3, 501, 1,   0, "净火燎原",     83704 },
         { 505, CLASS_PRIEST,  5, 2,  5, 3, 501, 1,   0, "苦修审讯",     83705 },
-        { 506, CLASS_PRIEST,  6, 2,  5, 2,   0, 0,   0, "圣罚新星",     83706 },
-        { 507, CLASS_PRIEST,  7, 3, 10, 3, 504, 1,   0, "光涌瞬击",     83707 },
-        { 508, CLASS_PRIEST,  8, 3, 10, 2, 505, 1,   0, "圣洁烙印",     83708 },
+        { 506, CLASS_PRIEST,  6, 2,  5, 3, 501, 1,   0, "圣罚新星",     83706 },
+        { 507, CLASS_PRIEST,  7, 3, 10, 5, 504, 1,   0, "光涌瞬击",     83707 },
+        { 508, CLASS_PRIEST,  8, 3, 10, 5, 505, 1,   0, "圣洁烙印",     83708 },
         { 509, CLASS_PRIEST,  9, 4, 15, 1, 507, 1, 510, "六翼炽天使",   83709 },
         { 510, CLASS_PRIEST, 10, 4, 15, 1, 508, 1, 509, "圣焰天降",     83710 },
 
-        // ---- Death Knight (CLASS_DEATH_KNIGHT = 6): 死灵法师 ----
+        // ---- Death Knight (CLASS_DEATH_KNIGHT = 6): 死灵法师 (Fusion 2.0: 7+9+10+2 = 28-choose-20, dual capstone excl!) ----
         { 601, CLASS_DEATH_KNIGHT,  1, 1,  0, 1,   0, 0,   0, "死灵法典",     83001 },
-        { 602, CLASS_DEATH_KNIGHT,  2, 1,  0, 3,   0, 0,   0, "魂力转注",     83002 },
-        { 603, CLASS_DEATH_KNIGHT,  3, 1,  0, 2,   0, 0,   0, "冰骸缚足",     83003 },
+        { 602, CLASS_DEATH_KNIGHT,  2, 1,  0, 3, 601, 1,   0, "魂力转注",     83002 },
+        { 603, CLASS_DEATH_KNIGHT,  3, 1,  0, 3, 601, 1,   0, "冰骸缚足",     83003 },
         { 604, CLASS_DEATH_KNIGHT,  4, 2,  5, 3, 601, 1,   0, "疫病远爆",     83004 },
         { 605, CLASS_DEATH_KNIGHT,  5, 2,  5, 3, 601, 1,   0, "碎骨齐射",     83005 },
-        { 606, CLASS_DEATH_KNIGHT,  6, 2,  5, 2,   0, 0,   0, "巫妖结界",     83006 },
-        { 607, CLASS_DEATH_KNIGHT,  7, 3, 10, 3, 604, 1,   0, "亡者主宰",     83007 },
-        { 608, CLASS_DEATH_KNIGHT,  8, 3, 10, 2, 605, 1,   0, "寒霜魂火",     83008 },
+        { 606, CLASS_DEATH_KNIGHT,  6, 2,  5, 3, 601, 1,   0, "巫妖结界",     83006 },
+        { 607, CLASS_DEATH_KNIGHT,  7, 3, 10, 5, 604, 1,   0, "亡者主宰",     83007 },
+        { 608, CLASS_DEATH_KNIGHT,  8, 3, 10, 5, 605, 1,   0, "寒霜魂火",     83008 },
         { 609, CLASS_DEATH_KNIGHT,  9, 4, 15, 1, 607, 1, 610, "霜骸领主",     83009 },
         { 610, CLASS_DEATH_KNIGHT, 10, 4, 15, 1, 608, 1, 609, "巫妖形态",     83010 },
 
-        // ---- Shaman (CLASS_SHAMAN = 7): 大地守护者 ----
+        // ---- Shaman (CLASS_SHAMAN = 7): 大地守护者 (Fusion 2.0: 7+9+10+2 = 28-choose-20, dual capstone excl!) ----
         { 701, CLASS_SHAMAN,  1, 1,  0, 1,   0, 0,   0, "磐石盟誓",     83201 },
-        { 702, CLASS_SHAMAN,  2, 1,  0, 3,   0, 0,   0, "岩肤图腾脉",   83202 },
-        { 703, CLASS_SHAMAN,  3, 1,  0, 2,   0, 0,   0, "盾脉雷震",     83203 },
+        { 702, CLASS_SHAMAN,  2, 1,  0, 3, 701, 1,   0, "岩肤图腾脉",   83202 },
+        { 703, CLASS_SHAMAN,  3, 1,  0, 3, 701, 1,   0, "盾脉雷震",     83203 },
         { 704, CLASS_SHAMAN,  4, 2,  5, 3, 701, 1,   0, "地裂震荡",     83204 },
         { 705, CLASS_SHAMAN,  5, 2,  5, 3, 701, 1,   0, "自护大地盾",   83205 },
-        { 706, CLASS_SHAMAN,  6, 2,  5, 2,   0, 0,   0, "石爪壁垒",     83206 },
-        { 707, CLASS_SHAMAN,  7, 3, 10, 3, 704, 1,   0, "漩涡磐石桥",   83207 },
-        { 708, CLASS_SHAMAN,  8, 3, 10, 2, 705, 1,   0, "震地拉扯",     83208 },
+        { 706, CLASS_SHAMAN,  6, 2,  5, 3, 701, 1,   0, "石爪壁垒",     83206 },
+        { 707, CLASS_SHAMAN,  7, 3, 10, 5, 704, 1,   0, "漩涡磐石桥",   83207 },
+        { 708, CLASS_SHAMAN,  8, 3, 10, 5, 705, 1,   0, "震地拉扯",     83208 },
         { 709, CLASS_SHAMAN,  9, 4, 15, 1, 707, 1, 710, "泰坦岩躯",     83209 },
         { 710, CLASS_SHAMAN, 10, 4, 15, 1, 708, 1, 709, "灵界土元",     83210 },
 
-        // ---- Mage (CLASS_MAGE = 8): 时光编织者 ----
+        // ---- Mage (CLASS_MAGE = 8): 时光编织者 (Fusion 2.0: 7+9+10+2 = 28-choose-20, dual capstone excl!) ----
         { 801, CLASS_MAGE,  1, 1,  0, 1,   0, 0,   0, "青铜沙漏",     83101 },
-        { 802, CLASS_MAGE,  2, 1,  0, 3,   0, 0,   0, "时流节律",     83102 },
-        { 803, CLASS_MAGE,  3, 1,  0, 2,   0, 0,   0, "凝滞微盾",     83103 },
+        { 802, CLASS_MAGE,  2, 1,  0, 3, 801, 1,   0, "时流节律",     83102 },
+        { 803, CLASS_MAGE,  3, 1,  0, 3, 801, 1,   0, "凝滞微盾",     83103 },
         { 804, CLASS_MAGE,  4, 2,  5, 3, 801, 1,   0, "时光涟漪",     83104 },
         { 805, CLASS_MAGE,  5, 2,  5, 3, 801, 1,   0, "伤口倒带",     83105 },
-        { 806, CLASS_MAGE,  6, 2,  5, 2,   0, 0,   0, "秘法共鸣",     83106 },
-        { 807, CLASS_MAGE,  7, 3, 10, 3, 804, 1,   0, "加速沙漏",     83107 },
-        { 808, CLASS_MAGE,  8, 3, 10, 2, 805, 1,   0, "时空驱散",     83108 },
+        { 806, CLASS_MAGE,  6, 2,  5, 3, 801, 1,   0, "秘法共鸣",     83106 },
+        { 807, CLASS_MAGE,  7, 3, 10, 5, 804, 1,   0, "加速沙漏",     83107 },
+        { 808, CLASS_MAGE,  8, 3, 10, 5, 805, 1,   0, "时空驱散",     83108 },
         { 809, CLASS_MAGE,  9, 4, 15, 1, 807, 1, 810, "时光回溯领域", 83109 },
         { 810, CLASS_MAGE, 10, 4, 15, 1, 808, 1, 809, "永恒时空锚点", 83110 },
 
-        // ---- Warlock (CLASS_WARLOCK = 9): 黑暗神格 ----
+        // ---- Warlock (CLASS_WARLOCK = 9): 黑暗神格 (Fusion 2.0: 7+9+10+2 = 28-choose-20, dual capstone excl!) ----
         { 901, CLASS_WARLOCK,  1, 1,  0, 1,   0, 0,   0, "黑暗神格",     83801 },
-        { 902, CLASS_WARLOCK,  2, 1,  0, 3,   0, 0,   0, "深渊魔甲",     83802 },
-        { 903, CLASS_WARLOCK,  3, 1,  0, 2,   0, 0,   0, "邪血沸腾",     83803 },
+        { 902, CLASS_WARLOCK,  2, 1,  0, 3, 901, 1,   0, "深渊魔甲",     83802 },
+        { 903, CLASS_WARLOCK,  3, 1,  0, 3, 901, 1,   0, "邪血沸腾",     83803 },
         { 904, CLASS_WARLOCK,  4, 2,  5, 3, 901, 1,   0, "冥火震爆",     83804 },
         { 905, CLASS_WARLOCK,  5, 2,  5, 3, 901, 1,   0, "噬魂回春",     83805 },
-        { 906, CLASS_WARLOCK,  6, 2,  5, 2,   0, 0,   0, "邪能魂盾",     83806 },
-        { 907, CLASS_WARLOCK,  7, 3, 10, 3, 904, 1,   0, "恶魔共生壁垒", 83807 },
-        { 908, CLASS_WARLOCK,  8, 3, 10, 2, 905, 1,   0, "虚空震慑",     83808 },
+        { 906, CLASS_WARLOCK,  6, 2,  5, 3, 901, 1,   0, "邪能魂盾",     83806 },
+        { 907, CLASS_WARLOCK,  7, 3, 10, 5, 904, 1,   0, "恶魔共生壁垒", 83807 },
+        { 908, CLASS_WARLOCK,  8, 3, 10, 5, 905, 1,   0, "虚空震慑",     83808 },
         { 909, CLASS_WARLOCK,  9, 4, 15, 1, 907, 1, 910, "深渊魔躯",     83809 },
         { 910, CLASS_WARLOCK, 10, 4, 15, 1, 908, 1, 909, "虚空领主盟约", 83810 },
 
-        // ---- Druid (CLASS_DRUID = 11): 古树守卫 ----
+        // ---- Druid (CLASS_DRUID = 11): 古树守卫 (Fusion 2.0: 7+9+10+2 = 28-choose-20, dual capstone excl!) ----
         { 1101, CLASS_DRUID,  1, 1,  0, 1,    0, 0,    0, "古树之种",   84101 },
-        { 1102, CLASS_DRUID,  2, 1,  0, 3,    0, 0,    0, "蔓生根须",   84102 },
-        { 1103, CLASS_DRUID,  3, 1,  0, 2,    0, 0,    0, "荆棘甲胄",   84103 },
+        { 1102, CLASS_DRUID,  2, 1,  0, 3, 1101, 1,    0, "蔓生根须",   84102 },
+        { 1103, CLASS_DRUID,  3, 1,  0, 3, 1101, 1,    0, "荆棘甲胄",   84103 },
         { 1104, CLASS_DRUID,  4, 2,  5, 3, 1101, 1,    0, "孢子爆裂",   84104 },
         { 1105, CLASS_DRUID,  5, 2,  5, 3, 1101, 1,    0, "树灵共生",   84105 },
-        { 1106, CLASS_DRUID,  6, 2,  5, 2,    0, 0,    0, "爆裂荆棘",   84106 },
-        { 1107, CLASS_DRUID,  7, 3, 10, 3, 1104, 1,    0, "林海卫队",   84107 },
-        { 1108, CLASS_DRUID,  8, 3, 10, 2, 1105, 1,    0, "翠绿回馈",   84108 },
+        { 1106, CLASS_DRUID,  6, 2,  5, 3, 1101, 1,    0, "爆裂荆棘",   84106 },
+        { 1107, CLASS_DRUID,  7, 3, 10, 5, 1104, 1,    0, "林海卫队",   84107 },
+        { 1108, CLASS_DRUID,  8, 3, 10, 5, 1105, 1,    0, "翠绿回馈",   84108 },
         { 1109, CLASS_DRUID,  9, 4, 15, 1, 1107, 1, 1110, "世界树化身", 84109 },
         { 1110, CLASS_DRUID, 10, 4, 15, 1, 1108, 1, 1109, "铁木圣域",   84110 },
     } };
