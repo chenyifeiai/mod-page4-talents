@@ -1956,7 +1956,7 @@ namespace Page4Talents
         if (!druid)
             return;
 
-        CountLiveAncientTreants(druid);
+        (void)CountLiveAncientTreants(druid);
         std::vector<ObjectGuid> toDespawn;
         {
             std::lock_guard<std::recursive_mutex> lock(_stateMutex);
@@ -5492,7 +5492,7 @@ namespace Page4Talents
                 if (sPage4EffectState->CountLiveAncientTreants(druid) < DruidGrovekeeper::ANCIENT_TREANT_MAX_ACTIVE)
                 {
                     if (Creature* sapling = druid->SummonCreature(
-                        PAGE4_CREATURE_ANCIENT_TREANT,
+                        PAGE4_CREATURE_ANCIENT_GROVE_TREANT,
                         druid->GetPositionX() + 2.0f, druid->GetPositionY() + 2.0f, druid->GetPositionZ(),
                         druid->GetOrientation(), TEMPSUMMON_TIMED_DESPAWN, 18000u))
                     {
