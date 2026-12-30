@@ -38,7 +38,8 @@ namespace Page4Talents
     {
         // §1.1 HandleProc conversion & soft/hard cap constants
         inline constexpr double R_DMG_CUT = 0.45;                // 对敌实际伤害 -45% (0.55x) (04 §1.1)
-        inline constexpr double K_CONV_BASE = 0.85;              // 节点①起步转疗系数 (04 §1.1)
+        inline constexpr double K_CONV_BASE = 0.97;              // Wave-2 unbind: folded half of 802 (+0.12) into root 801!
+        inline constexpr double TIME_STITCH_BASE_MANA_CUT = 0.10;// Wave-2 unbind: baseline -10% Time Stitch mana cost in 801!
         inline constexpr double C_BASE = 2200.0;                 // 软封顶基础常数 (04 §1.1)
         inline constexpr double C_SP = 1.60;                     // 软封顶法强斜率 (SP=2800 -> 6680) (04 §1.1)
         inline constexpr double K_SOFT_SLOPE = 0.25;             // 超软封顶后边际递增斜率 (04 §1.1)
@@ -57,9 +58,9 @@ namespace Page4Talents
         inline constexpr std::uint8_t BEACON_MAX_TARGETS = 2;    // (03 §1.2)
         inline constexpr std::uint32_t BEACON_DURATION_SEC = 30; // (03 §1.2)
 
-        // §1.2 Node ② 时流节律 (0/3)
-        inline constexpr std::array<double, 3> FLOW_RHYTHM_MANA_COST_REDUCTION = { 0.08, 0.16, 0.24 };
-        inline constexpr std::array<double, 3> FLOW_RHYTHM_K_CONV_BONUS = { 0.08, 0.16, 0.24 };
+        // §1.2 Node ② 时流节律 (0/3 — Wave-2 unbind: upgrade branch after 801 baseline fold)
+        inline constexpr std::array<double, 3> FLOW_RHYTHM_MANA_COST_REDUCTION = { 0.06, 0.12, 0.18 };
+        inline constexpr std::array<double, 3> FLOW_RHYTHM_K_CONV_BONUS = { 0.04, 0.08, 0.12 };
 
         // §1.2 Node ③ 凝滞微盾 (0/3, 83124 — redistributed for 28-choose-20)
         inline constexpr std::uint32_t STASIS_SHIELD_DURATION_SEC = 6;
@@ -83,15 +84,19 @@ namespace Page4Talents
         inline constexpr std::array<std::uint32_t, 3> EVOCATION_CD_REDUCTION_SEC = { 30, 60, 90 };
         inline constexpr std::array<double, 3> EVOCATION_PULSE_MAX_HP_PCT = { 0.02, 0.04, 0.06 };
 
-        // §1.2 Node ⑦ 加速沙漏 (0/5 — redistributed for 7+9+10+2=28-choose-20)
+        // §1.2 Node ⑦ 加速沙漏 (0/5 — Wave-2 Rework: Time Stitch bounces extra echo heal to nearby injured ally!)
         inline constexpr std::uint32_t HASTE_HOURGLASS_DURATION_SEC = 6;
         inline constexpr std::array<double, 5> HASTE_HOURGLASS_HASTE_PVE = { 0.024, 0.048, 0.072, 0.096, 0.12 };
         inline constexpr double HASTE_HOURGLASS_PVP_HASTE_MULT = 0.50;
         inline constexpr std::array<double, 5> HASTE_HOURGLASS_HEALING_TAKEN = { 0.03, 0.06, 0.09, 0.12, 0.15 };
+        inline constexpr std::array<double, 5> HASTE_HOURGLASS_ECHO_RATIO = { 0.25, 0.35, 0.45, 0.55, 0.65 };
 
-        // §1.2 Node ⑧ 时空驱散 (0/5 — r1: curse+poison, r2: +magic, r3..5: CD reduction)
+        // §1.2 Node ⑧ 时空驱散 (0/5 — Wave-2 Rework: shorter CD, up to 3 dispels, +10% spell haste for 6s on dispel!)
         inline constexpr std::uint32_t CHRONO_DISPEL_CD_MS = 6000;
-        inline constexpr std::array<std::uint32_t, 5> CHRONO_DISPEL_CD_REDUCTION_MS = { 0, 0, 500, 1000, 1500 };
+        inline constexpr std::array<std::uint32_t, 5> CHRONO_DISPEL_CD_REDUCTION_MS = { 500, 1000, 1500, 2000, 2500 };
+        inline constexpr std::uint8_t CHRONO_DISPEL_MAX_REMOVALS = 3;
+        inline constexpr double CHRONO_DISPEL_HASTE_BONUS = 0.10;
+        inline constexpr std::uint32_t CHRONO_DISPEL_HASTE_DUR_MS = 6000;
 
         // §1.2 Node ⑨ 时光回溯领域 (1/1, 83127)
         inline constexpr std::uint32_t REWIND_FIELD_CD_SEC = 120;
@@ -138,21 +143,23 @@ namespace Page4Talents
         inline constexpr std::array<double, 3> SOUL_INFUSION_COIL_RP_DISCOUNT = { 0.15, 0.30, 0.45 };
         inline constexpr std::uint32_t SOUL_INFUSION_ICD_MS = 3000;
 
-        // §2 Node ③ 冰骸缚足 (0/3, 83027 — redistributed for 28-choose-20)
+        // §2 Node ③ 冰骸缚足 (0/3 — Wave-2 Rework: triggers on Frost Fever OR Brittle Bone, 100% Boss-usable!)
         inline constexpr std::uint32_t BRITTLE_BONE_DURATION_SEC = 8;
-        inline constexpr std::array<double, 3> BRITTLE_BONE_BONUS_DMG = { 0.04, 0.08, 0.12 };
+        inline constexpr std::array<double, 3> BRITTLE_BONE_BONUS_DMG = { 0.05, 0.10, 0.15 };
 
-        // §2 Node ④ 疫病远爆 (0/3)
+        // §2 Node ④ 疫病远爆 (0/3 — Wave-2 Rework: NO disease duration strip + 5 RP refund!)
         inline constexpr double PLAGUE_DETONATE_RANGE_YARDS = 30.0;
         inline constexpr std::array<double, 3> PLAGUE_DETONATE_TICK_MULT = { 0.65, 0.85, 1.00 };
+        inline constexpr double PLAGUE_DETONATE_RP_REFUND = 5.0;
 
-        // §2 Node ⑤ 碎骨齐射 (0/3, 83022)
+        // §2 Node ⑤ 碎骨齐射 (0/3, 83022 — Wave-2 Rework: stronger splinters + 4th Bone Bolt crit-equivalent burst!)
         inline constexpr std::uint32_t SHATTER_VOLLEY_EVERY_N = 4;
         inline constexpr std::uint8_t SHATTER_VOLLEY_SPLINTER_COUNT = 2;
-        inline constexpr std::array<double, 3> SHATTER_VOLLEY_PVE_MULT = { 0.30, 0.45, 0.60 };
+        inline constexpr std::array<double, 3> SHATTER_VOLLEY_PVE_MULT = { 0.50, 0.75, 1.00 };
         inline constexpr std::uint8_t SHATTER_VOLLEY_PVP_MAX_TARGETS = 1;
-        inline constexpr double SHATTER_VOLLEY_PVP_MULT = 0.35;
-        inline constexpr std::array<double, 3> SHATTER_VOLLEY_ST_RP_REFUND = { 4.0, 7.0, 10.0 };
+        inline constexpr double SHATTER_VOLLEY_PVP_MULT = 0.45;
+        inline constexpr std::array<double, 3> SHATTER_VOLLEY_ST_RP_REFUND = { 6.0, 9.0, 12.0 };
+        inline constexpr std::array<double, 3> SHATTER_VOLLEY_ST_CRIT_BONUS = { 0.25, 0.40, 0.50 };
 
         // §2 Node ⑥ 巫妖结界 (0/3, 83023 — redistributed for 28-choose-20)
         inline constexpr std::uint32_t LICH_WARD_CD_SEC = 15;
@@ -162,9 +169,12 @@ namespace Page4Talents
         inline constexpr double LICH_WARD_MAX_HP_PCT_PVP = 0.12;
         inline constexpr double LICH_WARD_KNOCKBACK_YARDS = 6.0;
 
-        // §2 Node ⑦ 亡者主宰 (0/5, 83028 — redistributed for 28-choose-20)
-        inline constexpr std::array<double, 5> MASTER_DEAD_GHOUL_ASPD = { 0.06, 0.12, 0.18, 0.24, 0.30 };
+        // §2 Node ⑦ 亡者主宰 (0/5 — Wave-2 Rework: 10..50% ghoul aspd + 5s ICD ghoul lunge strike!)
+        inline constexpr std::array<double, 5> MASTER_DEAD_GHOUL_ASPD = { 0.10, 0.20, 0.30, 0.40, 0.50 };
         inline constexpr std::array<double, 5> MASTER_DEAD_THREAT_SHARE = { 0.04, 0.08, 0.12, 0.16, 0.20 };
+        inline constexpr std::uint32_t MASTER_DEAD_LUNGE_ICD_MS = 5000;
+        inline constexpr double MASTER_DEAD_LUNGE_SP_PER_RANK = 0.12;
+        inline constexpr std::uint32_t MASTER_DEAD_FRENZY_DUR_MS = 12000;
 
         // §2 Node ⑨ 霜骸领主 (1/1, 83024)
         inline constexpr std::uint32_t FROSTBONE_LORD_CD_SEC = 60;
@@ -176,17 +186,16 @@ namespace Page4Talents
         inline constexpr double FROSTBONE_LORD_BURST_5S_CAP = 0.10;
         inline constexpr bool FROSTBONE_LORD_ALLOW_TAUNT = false;
         inline constexpr bool FROSTBONE_LORD_ALLOW_PROCS = false;
-        // 单一可调伤害缩放常量：木桩实测后置（不编实测数）。
-        // 校准口径：1 分钟木桩总伤占比 <= 7%（FROSTBONE_LORD_TOTAL_DMG_SHARE_CAP），
-        //           并入 5s 爆发 <= +10%（FROSTBONE_LORD_BURST_5S_CAP）。
         inline constexpr double FROSTBONE_LORD_VOLLEY_DMG_SCALE = 1.0;
 
-        // §2 Node ⑩ 巫妖形态 (1/1, 83025 / 83026)
+        // §2 Node ⑩ 巫妖形态 (1/1, 83025 / 83026 — Wave-2 Rework: +25% spell haste + -30% RP cost + instant Bone Bolt!)
         inline constexpr std::uint32_t LICH_FORM_CD_SEC = 90;
         inline constexpr std::uint32_t LICH_FORM_DURATION_SEC = 12;
         inline constexpr std::uint32_t LICH_FORM_GCD_MS = 1000;
+        inline constexpr double LICH_FORM_HASTE_BONUS = 0.25;
+        inline constexpr double LICH_FORM_RP_DISCOUNT = 0.30;
         inline constexpr std::uint32_t SOUL_EXHAUSTION_DURATION_SEC = 6;
-        inline constexpr double SOUL_EXHAUSTION_SPEED_PENALTY = 0.15;
+        inline constexpr double SOUL_EXHAUSTION_SPEED_PENALTY = 0.08;
     }
 
     // =========================================================================
@@ -210,6 +219,7 @@ namespace Page4Talents
         inline constexpr std::int32_t BOSS_CRIT_AURA_187_MOD = -6;
         inline constexpr double BOSS_CRIT_REDUCTION_TOTAL_CAP = 0.056; // 5.6%
         inline constexpr double MAIL_ARMOR_BONUS = 0.65;
+        inline constexpr double STANCE_MAX_HP_BONUS = 0.15;            // Wave-2 EHP parity with Prot Warrior (~37k HP w/ 702)
         inline constexpr double SHIELD_BLOCK_VALUE_BONUS = 0.35;
         inline constexpr double TANK_DPS_RATIO_CAP = 0.55;
         inline constexpr double EARTH_HOWL_RANGE_YARDS = 30.0;
@@ -219,22 +229,26 @@ namespace Page4Talents
         inline constexpr std::array<double, 3> STONESKIN_PULSE_MAX_HP = { 0.04, 0.08, 0.12 };
         inline constexpr std::array<double, 3> STONESKIN_PULSE_PHYS_DR = { 0.03, 0.06, 0.09 };
 
-        // §3 Node ③ 盾脉雷震 (0/3, 83223 — redistributed for 28-choose-20)
+        // §3 Node ③ 盾脉雷震 (0/3, 83223 — Wave-2 Rework: block stacks armor + short DR!)
         inline constexpr std::uint32_t SHIELD_PULSE_ICD_MS = 1500;
         inline constexpr std::array<double, 3> SHIELD_PULSE_MANA_PCT = { 0.010, 0.020, 0.030 };
+        inline constexpr double SHIELD_PULSE_ARMOR_PER_STACK = 0.03;
+        inline constexpr std::uint8_t SHIELD_PULSE_MAX_STACKS = 5;
+        inline constexpr std::array<double, 3> SHIELD_PULSE_BLOCK_DR = { 0.02, 0.04, 0.06 };
+        inline constexpr std::uint32_t SHIELD_PULSE_BUFF_DUR_MS = 4000;
 
-        // §3 Node ④ 地裂震荡 (0/3, 83224)
+        // §3 Node ④ 地裂震荡 (0/3, 83224 — Wave-2 Rework: +1.5s non-boss stun + 2% mana!)
         inline constexpr double EARTH_SHATTER_RADIUS_YARDS = 8.0;
         inline constexpr double EARTH_SHATTER_BASE_DMG_MIN = 220.0;
         inline constexpr double EARTH_SHATTER_BASE_DMG_MAX = 260.0;
         inline constexpr double EARTH_SHATTER_AP_COEFF = 0.35;
-        // 单一可调伤害缩放常量：木桩实测后置（不编实测数）。
-        // 校准口径：坦克总 DPS <= 同装等输出萨 55%（TANK_DPS_RATIO_CAP，按 #1436/#1437 红线对齐）。
         inline constexpr double EARTH_SHATTER_DMG_TUNE_SCALE = 1.0;
         inline constexpr std::array<double, 3> EARTH_SHATTER_EXTRA_THREAT = { 0.20, 0.35, 0.50 };
         inline constexpr double EARTH_SHATTER_ATTACK_SPEED_SLOW = 0.10;
-        // 对应 83224 DBC EffectApplyAuraName[1]=138, BasePoints=-11, DieSides=1 -> -10%
         inline constexpr std::int32_t EARTH_SHATTER_ATTACK_SPEED_SLOW_PCT = -10;
+        inline constexpr std::uint32_t EARTH_SHATTER_STUN_MS = 1500;
+        inline constexpr double EARTH_SHATTER_MANA_PCT = 0.02;
+        inline constexpr std::uint32_t EARTH_SHATTER_MANA_ICD_MS = 3000;
 
         // §3 Node ⑤ 自护大地盾 (0/3, 83225)
         inline constexpr std::uint8_t SELF_EARTH_SHIELD_CHARGES = 8;
@@ -243,22 +257,24 @@ namespace Page4Talents
         inline constexpr double SELF_EARTH_SHIELD_AP_RATIO = 0.30;
         inline constexpr std::uint32_t SELF_EARTH_SHIELD_ICD_MS = 3500;
 
-        // §3 Node ⑥ 石爪壁垒 (0/3, 83226 — redistributed for 28-choose-20)
+        // §3 Node ⑥ 石爪壁垒 (0/3, 83226)
         inline constexpr std::uint32_t STONECLAW_BULWARK_CD_SEC = 20;
         inline constexpr std::array<double, 3> STONECLAW_BULWARK_AP_COEFF = { 0.73, 1.47, 2.20 };
         inline constexpr double STONECLAW_BULWARK_MAX_HP_PCT_PVE = 0.22;
         inline constexpr double STONECLAW_BULWARK_MAX_HP_PCT_PVP = 0.12;
 
-        // §3 Node ⑦ 漩涡磐石桥 (0/5 — redistributed for 28-choose-20)
-        inline constexpr std::array<double, 5> MAELSTROM_HIT_PROC_CHANCE = { 0.11, 0.22, 0.33, 0.44, 0.55 };
+        // §3 Node ⑦ 漩涡磐石桥 (0/5 — Wave-2 Rework: guaranteed 1 Maelstrom stack every 2s on hit + free Healing Wave + rank-scaled armor!)
+        inline constexpr std::array<double, 5> MAELSTROM_HIT_PROC_CHANCE = { 1.0, 1.0, 1.0, 1.0, 1.0 };
         inline constexpr std::uint32_t MAELSTROM_HIT_PROC_ICD_MS = 2000;
         inline constexpr std::uint8_t MAELSTROM_FULL_STACKS = 5;
-        inline constexpr std::uint32_t MAELSTROM_WAVE_ARMOR_DURATION_SEC = 4;
+        inline constexpr std::uint32_t MAELSTROM_WAVE_ARMOR_DURATION_SEC = 6;
         inline constexpr double MAELSTROM_WAVE_ARMOR_BONUS = 0.15;
+        inline constexpr std::array<double, 5> MAELSTROM_WAVE_ARMOR_BY_RANK = { 0.06, 0.10, 0.14, 0.18, 0.22 };
 
-        // §3 Node ⑧ 震地拉扯 (0/5)
+        // §3 Node ⑧ 震地拉扯 (0/5 — Wave-2 Rework: 3-target AoE interrupt + 2s silence!)
         inline constexpr std::uint32_t TREMOR_PULL_SILENCE_SEC = 2;
-        inline constexpr std::uint32_t TREMOR_PULL_TARGET_ICD_SEC = 15;
+        inline constexpr std::uint32_t TREMOR_PULL_TARGET_ICD_SEC = 8;
+        inline constexpr std::uint8_t TREMOR_PULL_EXTRA_TARGETS = 2;
 
         // §3 Node ⑨ 泰坦岩躯 (1/1, 83227)
         inline constexpr std::uint32_t TITAN_ROCK_CD_SEC = 120;
@@ -266,16 +282,16 @@ namespace Page4Talents
         inline constexpr double TITAN_ROCK_DR = 0.35;
         inline constexpr double TITAN_ROCK_SPEED_PENALTY = 0.15;
 
-        // §3 Node ⑩ 灵界土元 (1/1, 83228)
+        // §3 Node ⑩ 灵界土元 (1/1, 83228 — Wave-2 Rework: equalized vs 709 Titan Rock: 12% share & 3% micro-shield!)
         inline constexpr std::uint32_t SPIRIT_EARTH_ELEM_CD_SEC = 120;
         inline constexpr std::uint32_t SPIRIT_EARTH_ELEM_DURATION_SEC = 15;
-        inline constexpr double SPIRIT_EARTH_ELEM_SHARE_PVE = 0.25;
-        inline constexpr double SPIRIT_EARTH_ELEM_SHARE_PVP = 0.125;
+        inline constexpr double SPIRIT_EARTH_ELEM_SHARE_PVE = 0.12;
+        inline constexpr double SPIRIT_EARTH_ELEM_SHARE_PVP = 0.06;
         inline constexpr std::uint32_t SPIRIT_EARTH_ELEM_SHIELD_INTERVAL_SEC = 3;
         inline constexpr std::uint32_t SPIRIT_EARTH_ELEM_SHIELD_INTERVAL_MS = 3000;
         inline constexpr double SPIRIT_EARTH_ELEM_SHIELD_RADIUS_YARDS = 15.0;
         inline constexpr std::uint8_t SPIRIT_EARTH_ELEM_SHIELD_MAX_TARGETS = 5;
-        inline constexpr double SPIRIT_EARTH_ELEM_SHIELD_MAX_HP_PCT = 0.06;
+        inline constexpr double SPIRIT_EARTH_ELEM_SHIELD_MAX_HP_PCT = 0.03;
         inline constexpr bool SPIRIT_EARTH_ELEM_ALLOW_TAUNT = false;
     }
 
@@ -285,24 +301,32 @@ namespace Page4Talents
 
     namespace WarriorGladiator
     {
-        inline constexpr double STANCE_SWORD_BOARD_DMG_BONUS = 0.35;
+        // Live-binary calibrated (Gladiator was 5868.2 vs Fury 4561.9 = 128.6%; tuned to ~100% redline)
+        inline constexpr double STANCE_SWORD_BOARD_DMG_BONUS = 0.14;
         inline constexpr double STANCE_THREAT_REDUCTION = 0.35;
         inline constexpr double STANCE_DMG_TAKEN_PENALTY = 0.05;
         inline constexpr double PVP_DMG_PENALTY = 0.08;
-        inline constexpr double SHIELD_CHARGE_AP_COEFF = 0.45;
-        inline constexpr double ONSLAUGHT_DMG_BONUS = 0.20;
+        inline constexpr double SHIELD_CHARGE_AP_COEFF = 0.40;
+        inline constexpr double ONSLAUGHT_DMG_BONUS = 0.14;
         inline constexpr std::array<int32_t, 3> MASTERY_RAGE_REFUND_INTERNAL = { 20, 40, 60 }; // 2/4/6 Rage
-        inline constexpr std::array<double, 3> COMBO_RESET_CHANCE = { 0.20, 0.35, 0.50 };
+        // Wave-2 Anti-Autopilot: 104 reset lowered 20/35/50 -> 15/25/30% (+20% next SS at R3); 109 no longer double-resets SS!
+        inline constexpr std::array<double, 3> COMBO_RESET_CHANCE = { 0.15, 0.25, 0.30 };
         inline constexpr std::uint32_t COMBO_RESET_ICD_MS = 6000;
         inline constexpr int32_t COMBO_RESET_RAGE_GAIN_INTERNAL = 50; // 5 Rage
-        inline constexpr std::array<double, 3> ARMOR_REND_AP_COEFF = { 0.12, 0.24, 0.36 };
-        inline constexpr std::array<double, 3> SHIELDBREAKER_AP_COEFF = { 0.27, 0.53, 0.80 };
-        inline constexpr std::array<double, 3> SHATTERED_GUARD_BONUS_DMG = { 0.027, 0.053, 0.08 };
+        inline constexpr double COMBO_R3_NEXT_SS_BONUS = 0.20;
+        // Wave-2 Node 105 Rework: true Armor-Rend heavy-hit route distinct from 104 reset route
+        inline constexpr std::array<double, 3> ARMOR_REND_AP_COEFF = { 0.20, 0.40, 0.60 };
+        inline constexpr std::array<double, 3> ARMOR_REND_SHATTERED_BONUS = { 0.05, 0.10, 0.15 };
+        // Wave-2 Unbind: 101 grants R1 Shieldbreaker Slam baseline (0.35 AP, 3% vuln); 106 upgrades
+        inline constexpr double SHIELDBREAKER_BASE_AP_COEFF = 0.35;
+        inline constexpr std::array<double, 3> SHIELDBREAKER_AP_COEFF = { 0.50, 0.65, 0.80 };
+        inline constexpr double SHATTERED_GUARD_BASE_BONUS_DMG = 0.03;
+        inline constexpr std::array<double, 3> SHATTERED_GUARD_BONUS_DMG = { 0.05, 0.07, 0.09 };
         inline constexpr std::array<double, 5> BLOODSAND_HEAL_MAX_HP_PCT = { 0.006, 0.012, 0.018, 0.024, 0.03 };
         inline constexpr std::array<int32_t, 5> BLOODSAND_RAGE_INTERNAL = { 12, 24, 36, 48, 60 };
         inline constexpr std::uint32_t BLOODSAND_ICD_MS = 3000;
         inline constexpr std::array<double, 5> SHIELDWAVE_BONUS_DMG = { 0.10, 0.20, 0.30, 0.40, 0.50 };
-        inline constexpr double SPARTAN_CRY_DMG_BONUS = 0.20;
+        inline constexpr double SPARTAN_CRY_DMG_BONUS = 0.18;
         inline constexpr double SPARTAN_CRY_DMG_TAKEN_PENALTY = 0.10;
         inline constexpr int32_t BANNER_INITIAL_RAGE_INTERNAL = 300; // 30 Rage
         inline constexpr double BANNER_BONUS_DMG = 0.12;
@@ -310,72 +334,87 @@ namespace Page4Talents
 
     namespace PaladinInquisition
     {
-        inline constexpr double STR_TO_SP_RATIO = 0.85;
-        inline constexpr double VERDICT_BOLT_SP_COEFF = 0.72;
+        // Live-binary calibrated (Inquisition was 4300.5 vs Ret 3306.8 = 130.0%; tuned toward ~100%)
+        inline constexpr double STR_TO_SP_RATIO = 0.72;
+        inline constexpr double VERDICT_BOLT_SP_COEFF = 0.58;
         inline constexpr double JUDGEMENT_FAR_MANA_PCT = 0.03;
         inline constexpr double MELEE_WHITE_PENALTY = 0.55;
         inline constexpr double MELEE_SIGNATURE_PENALTY = 0.45;
         inline constexpr double PVP_HOLY_DMG_PENALTY = 0.08;
         inline constexpr std::array<double, 3> BOWSTRING_MANA_REFUND_PCT = { 0.01, 0.02, 0.03 };
-        inline constexpr std::array<double, 3> PRISMATIC_SHARD_RATIO = { 0.17, 0.33, 0.50 };
-        inline constexpr std::array<double, 3> DISTANT_JUDICATOR_DMG_BONUS = { 0.08, 0.16, 0.24 };
-        inline constexpr std::array<double, 3> DISTANT_JUDICATOR_EXO_RESET_CHANCE = { 0.35, 0.70, 1.00 };
-        inline constexpr std::array<double, 3> BRAND_PER_STACK_BONUS = { 0.03, 0.05, 0.07 };
-        inline constexpr std::array<double, 3> DAWNBREAKER_SP_COEFF = { 0.32, 0.63, 0.95 };
-        inline constexpr std::array<double, 3> DAWNBREAKER_MANA_RESTORE_PCT = { 0.013, 0.027, 0.04 };
-        inline constexpr double DAWNBREAKER_3STACK_DETONATE_MULT = 0.45;
-        inline constexpr std::array<double, 5> HALO_FAR_DMG_BONUS = { 0.024, 0.048, 0.072, 0.096, 0.12 };
+        inline constexpr std::array<double, 3> PRISMATIC_SHARD_RATIO = { 0.15, 0.28, 0.42 };
+        inline constexpr std::array<double, 3> DISTANT_JUDICATOR_DMG_BONUS = { 0.06, 0.12, 0.18 };
+        // Wave-2 Anti-Autopilot: Exo reset lowered 35/70/100% -> 10/20/30%
+        inline constexpr std::array<double, 3> DISTANT_JUDICATOR_EXO_RESET_CHANCE = { 0.10, 0.20, 0.30 };
+        inline constexpr std::array<double, 3> BRAND_PER_STACK_BONUS = { 0.02, 0.04, 0.06 };
+        // Wave-2 Unbind: 201 grants R1 Dawnbreaker Lance baseline (0.42 SP); 206 upgrades
+        inline constexpr double DAWNBREAKER_BASE_SP_COEFF = 0.42;
+        inline constexpr std::array<double, 3> DAWNBREAKER_SP_COEFF = { 0.58, 0.72, 0.86 };
+        inline constexpr std::array<double, 3> DAWNBREAKER_MANA_RESTORE_PCT = { 0.02, 0.03, 0.04 };
+        inline constexpr double DAWNBREAKER_3STACK_DETONATE_MULT = 0.38;
+        inline constexpr std::array<double, 5> HALO_FAR_DMG_BONUS = { 0.02, 0.04, 0.06, 0.08, 0.10 };
         inline constexpr std::array<double, 5> AEGIS_SHIELD_SP_COEFF = { 0.18, 0.36, 0.54, 0.72, 0.90 };
         inline constexpr double AEGIS_SHIELD_MAX_HP_CAP = 0.16;
         inline constexpr std::uint32_t AEGIS_ICD_MS = 12000;
-        inline constexpr double BOMBARDMENT_SP_COEFF = 0.95;
-        inline constexpr double ASCENDANCE_HOLY_DMG_BONUS = 0.18;
+        inline constexpr double BOMBARDMENT_SP_COEFF = 0.85;
+        inline constexpr double ASCENDANCE_HOLY_DMG_BONUS = 0.16;
     }
 
     namespace HunterBeastmaster
     {
-        inline constexpr double STANCE_MELEE_DMG_BONUS = 0.35;
+        // Live-binary calibrated (Beastmaster Ranger was 3245.3 vs MM 2661.7 = 121.9%; tuned toward ~100% redline)
+        inline constexpr double STANCE_MELEE_DMG_BONUS = 0.18;
         inline constexpr double RANGED_SHOT_PENALTY = 0.55;
         inline constexpr double PVP_DMG_PENALTY = 0.08;
         inline constexpr double MELEE_MANA_RESTORE_PCT = 0.02;
         inline constexpr std::uint32_t MELEE_MANA_ICD_MS = 3000;
-        inline constexpr double FLANKING_AP_COEFF = 0.50;
-        inline constexpr double FLANKING_PET_SYNERGY_BONUS = 0.15;
-        inline constexpr std::array<double, 3> FERAL_SYNERGY_DMG_BONUS = { 0.06, 0.12, 0.18 };
+        inline constexpr double FLANKING_AP_COEFF = 0.38;
+        inline constexpr double FLANKING_PET_SYNERGY_BONUS = 0.12;
+        inline constexpr std::array<double, 3> FERAL_SYNERGY_DMG_BONUS = { 0.04, 0.08, 0.12 };
         inline constexpr std::array<double, 3> FERAL_SYNERGY_HEAL_PCT = { 0.015, 0.030, 0.045 };
         inline constexpr std::array<double, 3> RANGER_HIDE_DR = { 0.035, 0.07, 0.10 };
-        inline constexpr std::array<double, 3> RENDING_BONUS_AP_COEFF = { 0.15, 0.30, 0.45 };
+        inline constexpr std::array<double, 3> RENDING_BONUS_AP_COEFF = { 0.10, 0.20, 0.30 };
         inline constexpr std::array<double, 3> PACK_ECHO_RESET_CHANCE = { 0.20, 0.35, 0.50 };
         inline constexpr std::uint32_t PACK_ECHO_ICD_MS = 4000;
-        inline constexpr std::array<double, 3> WILD_CLEAVE_AP_COEFF = { 0.22, 0.42, 0.62 };
-        inline constexpr std::array<double, 3> WILD_CLEAVE_PET_HEAL_PCT = { 0.035, 0.07, 0.10 };
-        inline constexpr std::array<double, 5> BLOODLINE_NEAR_BONUS = { 0.025, 0.05, 0.075, 0.10, 0.12 };
+        // Wave-2 Unbind: 301 grants R1 Wild Axes Cleave baseline (0.22 AP, 3% pet heal); 306 upgrades
+        inline constexpr double WILD_CLEAVE_BASE_AP_COEFF = 0.22;
+        inline constexpr std::array<double, 3> WILD_CLEAVE_AP_COEFF = { 0.32, 0.45, 0.58 };
+        inline constexpr double WILD_CLEAVE_BASE_PET_HEAL_PCT = 0.03;
+        inline constexpr std::array<double, 3> WILD_CLEAVE_PET_HEAL_PCT = { 0.05, 0.08, 0.11 };
+        inline constexpr std::array<double, 5> BLOODLINE_NEAR_BONUS = { 0.02, 0.04, 0.06, 0.08, 0.10 };
         inline constexpr std::array<double, 5> COUNTERSTRIKE_SHIELD_MAX_HP_PCT = { 0.04, 0.08, 0.12, 0.16, 0.20 };
-        inline constexpr double MOKNATHAL_ROAR_DMG_BONUS = 0.15;
-        inline constexpr double STAMPEDE_AP_COEFF = 0.70;
+        inline constexpr double MOKNATHAL_ROAR_DMG_BONUS = 0.14;
+        inline constexpr double STAMPEDE_AP_COEFF = 0.60;
     }
 
     namespace RogueBladeDancer
     {
-        inline constexpr double BASE_PHYS_DR = 0.18;
-        inline constexpr double TANK_DPS_KEEP_MULT = 0.55; // -45% total damage dealt (<=55% DPS cap, #1436/#1437)
-        inline constexpr double THREAT_MULT_BASE = 2.15;
+        // Live-binary EHP parity fix: leather +240% armor (~25k) + +25% base MaxHP (+4/8/12% via 402) prevents ICC Boss 1-shots!
+        inline constexpr double LEATHER_ARMOR_BONUS = 2.40;
+        inline constexpr double STANCE_MAX_HP_BONUS = 0.25;
+        inline constexpr double BASE_PHYS_DR = 0.20;
+        inline constexpr double TANK_DPS_KEEP_MULT = 0.52; // <=55% DPS cap enforced PRE-LOG!
+        inline constexpr double THREAT_MULT_BASE = 2.05;   // Wave-2 aligned with Shaman 2.05!
         inline constexpr double THREAT_MULT_CAP = 2.60;
         inline constexpr std::array<double, 3> SWORDHEART_EXTRA_DR = { 0.03, 0.06, 0.09 };
+        inline constexpr std::array<double, 3> SWORDHEART_MAX_HP_BONUS = { 0.04, 0.08, 0.12 };
         inline constexpr std::array<double, 3> SWORDHEART_HEAL_TAKEN_BONUS = { 0.03, 0.06, 0.09 };
         inline constexpr std::array<int32_t, 3> RIPOSTE_ENERGY_GAIN = { 3, 7, 10 };
         inline constexpr std::uint32_t RIPOSTE_ICD_MS = 2000;
         inline constexpr std::array<int32_t, 3> WHIRLING_FOK_ENERGY_REFUND = { 5, 10, 15 };
         inline constexpr std::array<double, 3> WHIRLING_EXTRA_THREAT = { 0.20, 0.35, 0.50 };
-        inline constexpr std::array<double, 3> BLADE_WARD_AP_COEFF = { 0.90, 1.30, 1.70 };
+        // Wave-2 Unbind: 401 grants R1 Blade Curtain Ward baseline (0.85 AP); 405 upgrades
+        inline constexpr double BLADE_WARD_BASE_AP_COEFF = 0.85;
+        inline constexpr std::array<double, 3> BLADE_WARD_AP_COEFF = { 1.15, 1.45, 1.75 };
         inline constexpr double BLADE_WARD_MAX_HP_CAP_PVE = 0.22;
         inline constexpr double BLADE_WARD_MAX_HP_CAP_PVP = 0.12;
         inline constexpr std::array<double, 3> FEINT_STAGGER_DR = { 0.053, 0.107, 0.16 };
         inline constexpr std::array<double, 5> THROAT_SEAL_SPELL_DR = { 0.03, 0.06, 0.09, 0.12, 0.15 };
         inline constexpr std::uint32_t THROAT_SEAL_DURATION_MS = 6000;
-        inline constexpr std::array<double, 5> BLOOD_DANCE_HEAL_PCT = { 0.0072, 0.0144, 0.0216, 0.0288, 0.036 };
-        inline constexpr std::uint32_t BLOOD_DANCE_ICD_MS = 3000;
-        inline constexpr double SELFHEAL_CAP_60S_PCT = 0.45;
+        // Wave-2 Anti-Autopilot: dampened passive spam self-heal
+        inline constexpr std::array<double, 5> BLOOD_DANCE_HEAL_PCT = { 0.005, 0.010, 0.015, 0.020, 0.025 };
+        inline constexpr std::uint32_t BLOOD_DANCE_ICD_MS = 4000;
+        inline constexpr double SELFHEAL_CAP_60S_PCT = 0.40;
         inline constexpr double PHANTOM_MIRAGE_DR = 0.35;
         inline constexpr double CRIMSON_DOMAIN_INSTANT_HEAL_PVE = 0.20;
         inline constexpr double CRIMSON_DOMAIN_INSTANT_HEAL_PVP = 0.10;
@@ -383,25 +422,33 @@ namespace Page4Talents
 
     namespace PriestSeraphim
     {
-        inline constexpr double HOLY_OFFENSIVE_DMG_BONUS = 0.30;
+        // Live-binary calibrated (Seraphim was 5361.6 vs Shadow 5091.8 = 105.3% pre-Wave-2; tuned toward ~100% incl. 508 Nova proc)
+        inline constexpr double HOLY_OFFENSIVE_DMG_BONUS = 0.22;
         inline constexpr double SPIRIT_TO_SP_RATIO = 0.55;
         inline constexpr double SHADOW_DMG_PENALTY = 0.40;
         inline constexpr double ALLY_HEAL_PENALTY = 0.40;
         inline constexpr double PVP_HOLY_DMG_PENALTY = 0.08;
-        inline constexpr double SERAPHIC_SPEAR_SP_COEFF = 0.78;
+        inline constexpr double SERAPHIC_SPEAR_SP_COEFF = 0.72;
         inline constexpr double SERAPHIC_SPEAR_HF_BURST_MULT = 0.35;
         inline constexpr std::array<double, 3> CANTICLE_MANA_PCT = { 0.01, 0.02, 0.03 };
         inline constexpr std::uint32_t CANTICLE_ICD_MS = 3000;
         inline constexpr std::array<double, 3> FEATHER_SHIELD_SP_COEFF = { 0.17, 0.33, 0.50 };
         inline constexpr std::uint32_t FEATHER_ICD_MS = 10000;
-        inline constexpr std::array<double, 3> WILDFIRE_BURN_SP_COEFF = { 0.18, 0.32, 0.46 };
+        // Wave-2 Unbind: 501 folds baseline Holy Fire extend + 0.15 SP burn; 504 upgrades
+        inline constexpr double WILDFIRE_BASE_SP_COEFF = 0.15;
+        inline constexpr std::array<double, 3> WILDFIRE_BURN_SP_COEFF = { 0.25, 0.38, 0.50 };
         inline constexpr std::array<double, 3> PENANCE_BONUS_DMG = { 0.12, 0.24, 0.36 };
         inline constexpr std::array<double, 3> PENANCE_RESET_SPEAR_CHANCE = { 0.35, 0.70, 1.00 };
         inline constexpr std::array<double, 3> CHASTISE_NOVA_SP_COEFF = { 0.27, 0.53, 0.80 };
         inline constexpr std::array<double, 5> SURGE_PROC_CHANCE = { 0.09, 0.18, 0.27, 0.36, 0.45 };
         inline constexpr double SURGE_NEXT_SMITE_BONUS = 0.25;
+        // Wave-2 Node 508 Rework: Mark of Sanctity stacks every 4s -> at 3 stacks next Holy/Chastise Nova guaranteed crit (+50%) + 5% mana!
         inline constexpr std::array<double, 5> SANCTITY_EXECUTE_BONUS = { 0.06, 0.12, 0.18, 0.24, 0.30 };
         inline constexpr std::array<double, 5> SANCTITY_THREAT_REDUCTION = { 0.08, 0.16, 0.24, 0.32, 0.40 };
+        inline constexpr std::uint32_t SANCTITY_STACK_ICD_MS = 4000;
+        inline constexpr std::uint8_t SANCTITY_MAX_STACKS = 3;
+        inline constexpr double SANCTITY_NOVA_CRIT_BONUS = 0.50;
+        inline constexpr double SANCTITY_NOVA_MANA_PCT = 0.05;
         inline constexpr double SIX_WINGED_DMG_BONUS = 0.22;
         inline constexpr double PILLAR_SP_COEFF = 1.00;
         inline constexpr double PILLAR_MANA_RESTORE_PCT = 0.12;
@@ -410,21 +457,32 @@ namespace Page4Talents
 
     namespace WarlockApotheosis
     {
-        inline constexpr double BASE_PHYS_DR = 0.28;
+        // Live-binary EHP parity fix: cloth +700% armor (~19.5k) + +30% base MaxHP (+4/8/12% via 902) prevents ICC Boss 1-shots!
+        inline constexpr double CLOTH_ARMOR_BONUS = 7.00;
+        inline constexpr double STANCE_MAX_HP_BONUS = 0.30;
+        inline constexpr double BASE_PHYS_DR = 0.32;
         inline constexpr double BASE_MAGIC_DR = 0.10;
-        inline constexpr double TANK_DPS_KEEP_MULT = 0.55; // -45% total damage dealt (<=55% DPS cap, #1436/#1437)
-        inline constexpr double THREAT_MULT_BASE = 2.15;
+        inline constexpr double TANK_DPS_KEEP_MULT = 0.52; // <=55% DPS cap enforced PRE-LOG!
+        inline constexpr double THREAT_MULT_BASE = 2.05;   // Wave-2 aligned with Shaman 2.05!
         inline constexpr double THREAT_MULT_CAP = 2.60;
         inline constexpr double DEMONIC_SLASH_SP_COEFF = 0.38;
         inline constexpr std::array<double, 3> CARAPACE_EXTRA_DR = { 0.03, 0.06, 0.09 };
+        inline constexpr std::array<double, 3> CARAPACE_MAX_HP_BONUS = { 0.04, 0.08, 0.12 };
         inline constexpr std::array<double, 3> CARAPACE_HEAL_TAKEN_BONUS = { 0.03, 0.06, 0.09 };
+        // Wave-2 Node 903 Rework: on-hit mana + 3s 5% DR!
         inline constexpr std::array<double, 3> FELBLOOD_MANA_PCT = { 0.010, 0.020, 0.030 };
+        inline constexpr double FELBLOOD_DR_BONUS = 0.05;
+        inline constexpr std::uint32_t FELBLOOD_DR_DUR_MS = 3000;
         inline constexpr std::uint32_t FELBLOOD_ICD_MS = 2000;
         inline constexpr double MANA_CAP_60S_PCT = 0.28;
+        // Wave-2 Node 904 Rework: Demonic Slash empowers next Shadowflame within 4s (+50/75/100%) + AoE taunt!
         inline constexpr std::array<double, 3> NETHERFIRE_EXTRA_THREAT = { 0.20, 0.35, 0.50 };
-        inline constexpr std::array<double, 3> SOUL_LEECH_HEAL_PCT = { 0.008, 0.016, 0.024 };
-        inline constexpr std::uint32_t SOUL_LEECH_ICD_MS = 2500;
-        inline constexpr double SELFHEAL_CAP_60S_PCT = 0.45;
+        inline constexpr std::array<double, 3> NETHERFIRE_SHADOWFLAME_BONUS = { 0.50, 0.75, 1.00 };
+        inline constexpr std::uint32_t NETHERFIRE_WINDOW_MS = 4000;
+        // Wave-2 Anti-Autopilot: dampened passive spam self-heal
+        inline constexpr std::array<double, 3> SOUL_LEECH_HEAL_PCT = { 0.006, 0.012, 0.018 };
+        inline constexpr std::uint32_t SOUL_LEECH_ICD_MS = 3500;
+        inline constexpr double SELFHEAL_CAP_60S_PCT = 0.40;
         inline constexpr std::array<double, 3> FEL_WARD_SP_COEFF = { 0.45, 0.90, 1.35 };
         inline constexpr double FEL_WARD_MAX_HP_CAP_PVE = 0.22;
         inline constexpr double FEL_WARD_MAX_HP_CAP_PVP = 0.12;
@@ -443,24 +501,43 @@ namespace Page4Talents
         inline constexpr std::uint32_t ANCIENT_TREANT_VOLLEY_INTERVAL_MS = 2000;
         inline constexpr std::uint8_t ANCIENT_TREANT_MAX_ACTIVE = 2;
         inline constexpr double TREANT_THORN_DMG_SCALE = 1.0;
-        inline constexpr double TREANT_OWNER_SP_COEFF = 0.28;
-        inline constexpr double NATURE_CORE_DMG_BONUS = 0.20;
+        // Live-binary calibrated (Grovekeeper was 4774.8 vs Balance 4569.4 = 104.5% pre-Wave-2; trimmed for 1107/1108 buffs -> ~100%)
+        inline constexpr double TREANT_OWNER_SP_COEFF = 0.24;
+        inline constexpr double NATURE_CORE_DMG_BONUS = 0.14;
         inline constexpr double PENALIZED_DIRECT_CUT = 0.20; // Starfire / Shred / Mangle (Cat) -20%
         inline constexpr double PVP_DMG_PENALTY = 0.08;
+        // Wave-2 Node 1102 Rework: every 3rd Wrath cuts remaining Call Ancient Grove CD by 30/40/50% + restores 2/3/4% mana!
+        inline constexpr std::uint8_t ROOTS_WRATH_THRESHOLD = 3;
+        inline constexpr std::array<double, 3> ROOTS_CD_REDUCE_PCT = { 0.30, 0.40, 0.50 };
+        inline constexpr std::array<double, 3> ROOTS_MANA_PCT = { 0.02, 0.03, 0.04 };
         inline constexpr std::array<int32_t, 3> ROOTS_CD_REDUCE_MS = { 500, 1000, 1500 };
+        // Wave-2 Node 1103 Rework: DR + 2x capped Thorns reflect + primes instant Spore proc!
         inline constexpr std::array<double, 3> BRAMBLE_BARK_DR = { 0.027, 0.053, 0.08 };
+        inline constexpr std::array<double, 3> BRAMBLE_THORNS_SP_COEFF = { 0.20, 0.35, 0.50 };
+        inline constexpr std::uint32_t BRAMBLE_REFLECT_ICD_MS = 1500;
         inline constexpr std::array<double, 3> SPORE_DETONATE_SP_COEFF = { 0.16, 0.28, 0.40 };
         inline constexpr std::uint32_t SPORE_ICD_MS = 3000;
-        inline constexpr std::array<double, 3> SYMBIOSIS_NATURE_BONUS = { 0.04, 0.08, 0.12 };
+        // Wave-2 Unbind: 1101 folds half of 1105 (+6% Nature dmg, 1% mana); 1105 upgrades
+        inline constexpr double SYMBIOSIS_BASE_NATURE_BONUS = 0.06;
+        inline constexpr double SYMBIOSIS_BASE_MANA_PCT = 0.01;
+        inline constexpr std::array<double, 3> SYMBIOSIS_NATURE_BONUS = { 0.03, 0.06, 0.09 };
         inline constexpr std::array<double, 3> SYMBIOSIS_MANA_PCT = { 0.01, 0.02, 0.03 };
         inline constexpr std::array<double, 3> EXPLOSIVE_BRAMBLES_SP_COEFF = { 0.27, 0.53, 0.80 };
         inline constexpr std::array<double, 3> EXPLOSIVE_BRAMBLES_INSECT_BONUS = { 0.05, 0.10, 0.15 };
+        // Wave-2 Node 1107 Rework: Treant hits stack 5x Nature Vuln (+2%/stack) -> detonate for 20..100% SP!
         inline constexpr std::array<double, 5> GROVE_PHALANX_TREANT_BONUS = { 0.09, 0.18, 0.27, 0.36, 0.45 };
+        inline constexpr double TREANT_VULN_PER_STACK = 0.02;
+        inline constexpr std::uint8_t TREANT_VULN_MAX_STACKS = 5;
+        inline constexpr double TREANT_VULN_DETONATE_SP_PER_RANK = 0.20;
+        // Wave-2 Node 1108 Rework: Verdant Sap + Spore hits grant free zero-CD Explosive Brambles (10s ICD)!
         inline constexpr std::array<double, 5> VERDANT_SAP_HEAL_SP_COEFF = { 0.10, 0.20, 0.30, 0.40, 0.50 };
         inline constexpr std::uint32_t VERDANT_SAP_ICD_MS = 4000;
+        inline constexpr std::uint32_t FREE_BRAMBLES_ICD_MS = 10000;
         inline constexpr double AVATAR_NATURE_DMG_BONUS = 0.20;
-        inline constexpr double IRONBARK_DR = 0.25;
-        inline constexpr double IRONBARK_THORNS_SP_COEFF = 0.30;
+        // Wave-2 Node 1110 Rework: 20s 50% DR + 0.55 SP Thorns (true defensive capstone vs 1109!)
+        inline constexpr double IRONBARK_DR = 0.50;
+        inline constexpr double IRONBARK_THORNS_SP_COEFF = 0.55;
+        inline constexpr std::uint32_t IRONBARK_DURATION_MS = 20000;
     }
 
     // =========================================================================

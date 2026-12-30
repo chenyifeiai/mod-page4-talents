@@ -64,12 +64,31 @@ namespace Page4Glyphs
     {
         // Unified derived-effect reentrancy/isolation guard across ALL UnitScript hooks
         thread_local bool sInGlyphDerivedEffect = false;
+        thread_local bool sInGlyphProportionalSubSpell = false;
+        thread_local ObjectGuid sGlyphProportionalPrimaryGuid;
 
         struct ScopedDerivedEffectGuard
         {
             bool prev;
             ScopedDerivedEffectGuard() : prev(sInGlyphDerivedEffect) { sInGlyphDerivedEffect = true; }
             ~ScopedDerivedEffectGuard() { sInGlyphDerivedEffect = prev; }
+        };
+
+        struct ScopedProportionalSubSpellGuard
+        {
+            bool prevFlag;
+            ObjectGuid prevGuid;
+            explicit ScopedProportionalSubSpellGuard(ObjectGuid primaryGuid)
+                : prevFlag(sInGlyphProportionalSubSpell), prevGuid(sGlyphProportionalPrimaryGuid)
+            {
+                sInGlyphProportionalSubSpell = true;
+                sGlyphProportionalPrimaryGuid = primaryGuid;
+            }
+            ~ScopedProportionalSubSpellGuard()
+            {
+                sInGlyphProportionalSubSpell = prevFlag;
+                sGlyphProportionalPrimaryGuid = prevGuid;
+            }
         };
 
         struct TimedWindow
@@ -116,10 +135,12 @@ namespace Page4Glyphs
 
         struct GlyphPlayerState
         {
-            float appliedArmorPenaltyFlat = 0.0f;  // 85004 (-18% base gear armor) / 85014 (-20% base gear armor)
+            float appliedArmorPenaltyFlat = 0.0f;  // 85004 (-35% base gear armor) / 85014 (-20% base gear armor)
             TimedWindow hunter85022AoeVuln;        // 85022 (+15% AoE dmg taken for 4s)
+            TimedWindow priest85049HealCut;        // 85049 (-20% healing received for 4s after Shadow Martyr Mind Blast)
             TimedWindow shaman85067FireNova;       // 85067 (+55% / +44% PvP Fire Nova window)
-            TimedWindow warlock85085HealCut;       // 85085 (-30% external healing received for 5s)
+            TimedWindow warlock85085HealCut;       // 85085 (-45% external healing received for 5s)
+            TimedWindow warrior85001ArmorRend;     // 85001 (10s +8% physical damage window after Shield Charge)
             ObjectGuid warlock85088PetGuid;        // 85088 bound pet GUID (prevents pet-swap exploit)
             uint32 warlock85088TicksLeft = 0u;     // 85088 remaining 1s ticks (15 ticks)
             uint32 warlock85088LastTickMs = 0u;
@@ -274,6 +295,17 @@ namespace Page4Glyphs
             }
         }
 
+        // Used strictly by proportional-to-parent-damage glyph procs (derived from post-cap parent damage
+        // in ModifySpellDamageTaken) so Page4TalentUnitScript never double-applies Tank 0.55/0.52 cap
+        // or double-applies target DR on the same primary target!
+        void DealGlyphProportionalSubDamage(Player* caster, Unit* victim, ObjectGuid primaryTargetGuid, uint32 subSpellId, uint32 damage)
+        {
+            if (!caster || !victim || !victim->IsAlive() || damage == 0 || !IsGlyphSubSpell(subSpellId))
+                return;
+            ScopedProportionalSubSpellGuard propGuard(primaryTargetGuid);
+            DealGlyphSubDamage(caster, victim, subSpellId, damage);
+        }
+
         void DealGlyphSubHeal(Player* caster, Unit* target, uint32 heal)
         {
             if (!caster || !target || !target->IsAlive() || heal == 0)
@@ -426,7 +458,8 @@ namespace Page4Glyphs
                 && sPage4EffectState->IsWarriorStanceActive(guidLow)
                 && IsGlyphActive(player, 85004u))
             {
-                penaltyRatio = 0.18f;
+                // Wave-2 fake dual-edge fix: 85004 armor penalty raised -18% -> -35%!
+                penaltyRatio = 0.35f;
             }
             else if (has85014)
             {
@@ -504,11 +537,12 @@ namespace Page4Glyphs
                 outExtra += baseCost / 5;
             }
 
-            if (sid == 83322u && IsGlyphActive(player, 85001u))              { outPower = POWER_RAGE; outExtra += 100; }
+            // Wave-2: 85001 extra rage removed; 85011 +15% mana; 85017/85066 +10% mana; 85032 +20 energy; 85060 +5 RP
+            if (sid == 83423u && IsGlyphActive(player, 85011u))              { outPower = POWER_MANA; outExtra += (baseCost * 15) / 100; }
             else if (baseSid == 12294u && IsGlyphActive(player, 85005u))     { outPower = POWER_RAGE; outExtra += 80; }
             else if (baseSid == 845u && IsGlyphActive(player, 85006u))       { outPower = POWER_RAGE; outExtra += 50; }
             else if (baseSid == 6343u && IsGlyphActive(player, 85009u))      { outPower = POWER_RAGE; outExtra += 50; }
-            else if (baseSid == 26573u && IsGlyphActive(player, 85017u))     { outPower = POWER_MANA; outExtra += baseCost / 4; }
+            else if (baseSid == 26573u && IsGlyphActive(player, 85017u))     { outPower = POWER_MANA; outExtra += baseCost / 10; }
             else if (sid == 83525u && IsGlyphActive(player, 85023u))         { outPower = POWER_MANA; outExtra += baseCost / 4; }
             else if (baseSid == 34026u && IsGlyphActive(player, 85026u))     { outPower = POWER_MANA; outExtra += baseCost; }
             else if (baseSid == 53301u && IsGlyphActive(player, 85030u) && player->HasAura(56453u /* Lock and Load */))
@@ -521,18 +555,29 @@ namespace Page4Glyphs
                     outExtra += halfBaseMana;
                 }
             }
-            else if (sid == 83625u && IsGlyphActive(player, 85032u))         { outPower = POWER_ENERGY; outExtra += 15; }
+            else if (sid == 83625u && IsGlyphActive(player, 85032u))         { outPower = POWER_ENERGY; outExtra += 20; }
             else if (baseSid == 36554u && IsGlyphActive(player, 85040u))     { outPower = POWER_ENERGY; outExtra += 15; }
             else if (baseSid == 14914u && IsGlyphActive(player, 85042u))     { outPower = POWER_MANA; outExtra += baseCost / 4; }
             else if (baseSid == 47540u && IsGlyphActive(player, 85045u))     { outPower = POWER_MANA; outExtra += baseCost / 4; }
             else if (baseSid == 2944u && IsGlyphActive(player, 85050u))      { outPower = POWER_MANA; outExtra += baseCost / 4; }
             else if (baseSid == 45524u && IsGlyphActive(player, 85057u))     { outPower = POWER_RUNIC_POWER; outExtra += 100; }
-            else if (baseSid == 47541u && IsGlyphActive(player, 85060u))     { outPower = POWER_RUNIC_POWER; outExtra += 100; }
-            else if (baseSid == 421u && IsGlyphActive(player, 85066u))       { outPower = POWER_MANA; outExtra += baseCost / 4; }
+            else if (baseSid == 47541u && IsGlyphActive(player, 85060u))     { outPower = POWER_RUNIC_POWER; outExtra += 50; }
+            else if (baseSid == 421u && IsGlyphActive(player, 85066u))       { outPower = POWER_MANA; outExtra += baseCost / 10; }
             else if (baseSid == 27243u && IsGlyphActive(player, 85086u))     { outPower = POWER_MANA; outExtra += baseCost / 5; }
             else if (sid == 84122u && IsGlyphActive(player, 85093u))         { outPower = POWER_MANA; outExtra += baseCost / 5; }
             else if (baseSid == 48438u && IsGlyphActive(player, 85100u))     { outPower = POWER_MANA; outExtra += baseCost / 5; }
         }
+    }
+
+    bool IsInGlyphProportionalSubSpell(ObjectGuid victimGuid, bool& outSkipTargetMitigation)
+    {
+        if (!sInGlyphProportionalSubSpell)
+        {
+            outSkipTargetMitigation = false;
+            return false;
+        }
+        outSkipTargetMitigation = (!sGlyphProportionalPrimaryGuid.IsEmpty() && victimGuid == sGlyphProportionalPrimaryGuid);
+        return true;
     }
 
     bool IsGlyphActive(Player* player, uint32 glyphAuraId)
@@ -783,7 +828,8 @@ namespace Page4Glyphs
                     pet->RemoveAurasDueToSpell(85088u);
                 continue;
             }
-            ApplyUnabsorbableHpCost(pet, std::max<uint32>(1u, pet->GetMaxHealth() * 3u / 100u));
+            // Wave-2 no-feel 3x scale: 85088 pet HP drain 3%/s -> 5%/s!
+            ApplyUnabsorbableHpCost(pet, std::max<uint32>(1u, pet->GetMaxHealth() * 5u / 100u));
         }
     }
 
@@ -1281,6 +1327,26 @@ namespace Page4Glyphs
                         damage = damage * 115 / 100;
             }
 
+            // 85001 重盾破城雕文 (Wave-2 Rework): Shield Charge +25% direct dmg + 10s +8% physical dmg window (Boss-usable!)
+            if (caster->getClass() == CLASS_WARRIOR && IsGlyphActive(caster, 85001u))
+            {
+                if (sid == 83322u)
+                    damage = damage * 125 / 100;
+                else if ((spellInfo->GetSchoolMask() & SPELL_SCHOOL_MASK_NORMAL) != 0)
+                {
+                    GlyphPlayerState const snap = CopyGlyphState(guidLow);
+                    if (snap.warrior85001ArmorRend.IsActive(now))
+                        damage = damage * 108 / 100;
+                }
+            }
+
+            // 85064 岩灵合璧雕文 (Wave-2 3x scale): -20% Shaman spell dmg while Spirit Earth Elem active (for 35% redirect + +40% elem HP!)
+            if (caster->getClass() == CLASS_SHAMAN && IsGlyphActive(caster, 85064u)
+                && sPage4EffectState->FindActiveSpiritEarthElem(caster))
+            {
+                damage = damage * 80 / 100;
+            }
+
             // 85002 裂甲碎盾雕文: Shieldbreaker Slam -20% direct hit
             if (sid == 83323u && IsGlyphActive(caster, 85002u))
                 damage = damage * 80 / 100;
@@ -1289,17 +1355,17 @@ namespace Page4Glyphs
             if (baseSid == 845u && IsGlyphActive(caster, 85006u))
                 damage = damage * 75 / 100;
 
-            // 85012 折射裁决雕文: Holy Verdict Bolt -18% main hit, 50% (40% PvP per sub-target) refract
+            // 85012 折射裁决雕文 (Wave-2 fake dual-edge fix): main hit -28% (was -18%), refract 55% (40% PvP)
             if (sid == 83421u && IsGlyphActive(caster, 85012u))
             {
                 uint32 const base = static_cast<uint32>(damage);
-                damage = damage * 82 / 100;
+                damage = damage * 72 / 100;
                 std::list<Unit*> enemies;
                 FindNearbyEnemies(caster, target, 10.0f, 1u, target, enemies);
                 if (!enemies.empty())
                 {
                     Unit* sub = enemies.front();
-                    DealGlyphSubDamage(caster, sub, 85322u, IsPvpTarget(caster, sub) ? (base * 40u / 100u) : (base * 50u / 100u));
+                    DealGlyphProportionalSubDamage(caster, sub, target->GetGUID(), 85322u, IsPvpTarget(caster, sub) ? (base * 40u / 100u) : (base * 55u / 100u));
                 }
             }
 
@@ -1319,14 +1385,14 @@ namespace Page4Glyphs
                 std::list<Unit*> enemies;
                 FindNearbyEnemies(caster, target, 10.0f, 2u, target, enemies);
                 for (Unit* e : enemies)
-                    DealGlyphSubDamage(caster, e, 85326u, base * 75u / 100u);
+                    DealGlyphProportionalSubDamage(caster, e, target->GetGUID(), 85326u, base * 75u / 100u);
             }
 
-            // 85019 狂热灌豆雕文: Judgement direct damage -35% (covers all vanilla Judgement damage sub-spells per spell_paladin.cpp)
+            // 85019 狂热灌豆雕文 (Wave-2 pure-trap fix): Judgement direct damage cut halved (-35% -> -15%)
             if ((sid == 20271u || sid == 53407u || sid == 53408u || sid == 54158u || sid == 31804u || sid == 53733u)
                 && IsGlyphActive(caster, 85019u))
             {
-                damage = damage * 65 / 100;
+                damage = damage * 85 / 100;
             }
 
             // 85027 分叉齐射雕文: Steady/Arcane Shot -35% main + 40% twin (no Lone Wolf on sub)
@@ -1337,55 +1403,57 @@ namespace Page4Glyphs
                 std::list<Unit*> enemies;
                 FindNearbyEnemies(caster, target, 10.0f, 1u, target, enemies);
                 Unit* subTarget = enemies.empty() ? target : enemies.front();
-                DealGlyphSubDamage(caster, subTarget, 85345u, base * 40u / 100u);
+                DealGlyphProportionalSubDamage(caster, subTarget, target->GetGUID(), 85345u, base * 40u / 100u);
             }
 
             // Note: 85030 (集束爆射雕文) settles Explosive Shot (53301) on OnAuraApply and suppresses 53352 ticks.
 
-            // 85041 贯体圣枪雕文: Seraphic Spear -15% main + 60% (40% PvP per sub-target) refract
+            // 85041 贯体圣枪雕文 (Wave-2 fake dual-edge fix): main hit -26% (was -15%) + 60% (40% PvP) refract
             if (sid == 83722u && IsGlyphActive(caster, 85041u))
             {
                 uint32 const base = static_cast<uint32>(damage);
-                damage = damage * 85 / 100;
+                damage = damage * 74 / 100;
                 std::list<Unit*> enemies;
                 FindNearbyEnemies(caster, target, 10.0f, 1u, target, enemies);
                 if (!enemies.empty())
                 {
                     Unit* sub = enemies.front();
-                    DealGlyphSubDamage(caster, sub, 85381u, IsPvpTarget(caster, sub) ? (base * 40u / 100u) : (base * 60u / 100u));
+                    DealGlyphProportionalSubDamage(caster, sub, target->GetGUID(), 85381u, IsPvpTarget(caster, sub) ? (base * 40u / 100u) : (base * 60u / 100u));
                 }
             }
 
-            // 85043 耀斑圣罚雕文: Chastise Nova -20% damage
+            // 85043 耀斑圣罚雕文 (Wave-2 pure-trap fix): Chastise Nova penalty cut (-20% -> -10%)
             if (sid == 83723u && IsGlyphActive(caster, 85043u))
-                damage = damage * 80 / 100;
+                damage = damage * 90 / 100;
 
-            // 85051 排射骨矛雕文: Bone Bolt -22% main + 40% (35% PvP per sub-target) twin bolt
+            // 85051 排射骨矛雕文 (Wave-2 pure-trap fix): -18% main + 55% cleave (30% ST / 40% PvP), zero RP penalty!
             if (sid == 83021u && IsGlyphActive(caster, 85051u) && ConsumePlayerGlyphIcd(caster, 85051u, 1000u))
             {
                 uint32 const base = static_cast<uint32>(damage);
-                damage = damage * 78 / 100;
+                damage = damage * 82 / 100;
                 std::list<Unit*> enemies;
                 FindNearbyEnemies(caster, target, 10.0f, 1u, target, enemies);
-                Unit* subTarget = enemies.empty() ? target : enemies.front();
-                DealGlyphSubDamage(caster, subTarget, 85401u, IsPvpTarget(caster, subTarget) ? (base * 35u / 100u) : (base * 40u / 100u));
+                bool const hasAdd = !enemies.empty();
+                Unit* subTarget = hasAdd ? enemies.front() : target;
+                uint32 const subPct = IsPvpTarget(caster, subTarget) ? 35u : (hasAdd ? 55u : 30u);
+                DealGlyphProportionalSubDamage(caster, subTarget, target->GetGUID(), 85401u, base * subPct / 100u);
             }
 
-            // 85055 血沸虹吸雕文: Blood Boil -30% direct dmg; diseased target heals DK 3% (1.5% PvP) + reinforces Blood Shield; undiseased target halves threat
+            // 85055 血沸虹吸雕文 (Wave-2 no-feel 3x scale): Blood Boil -35% direct dmg; diseased heals 7% (3.5% PvP) + 6% Blood Shield!
             if (baseSid == 48721u && IsGlyphActive(caster, 85055u))
             {
-                damage = damage * 70 / 100;
+                damage = damage * 65 / 100;
                 bool const diseased = target->HasAura(55095u, caster->GetGUID()) || target->HasAura(55078u, caster->GetGUID());
                 if (diseased)
                 {
                     if (ConsumePlayerGlyphIcd(caster, 85055u, 1000u))
                     {
-                        uint32 const pct = IsPvpTarget(caster, target) ? 15u : 30u;
+                        uint32 const pct = IsPvpTarget(caster, target) ? 35u : 70u;
                         DealGlyphSubHeal(caster, caster, caster->GetMaxHealth() * pct / 1000u);
                         if (Aura* bs = caster->GetAura(82324u))
                         {
                             if (AuraEffect* absEff = bs->GetEffect(EFFECT_0))
-                                absEff->ChangeAmount(absEff->GetAmount() + static_cast<int32>(caster->GetMaxHealth() * 2u / 100u));
+                                absEff->ChangeAmount(absEff->GetAmount() + static_cast<int32>(caster->GetMaxHealth() * 6u / 100u));
                         }
                     }
                 }
@@ -1403,18 +1471,16 @@ namespace Page4Glyphs
             if (baseSid == 403u && IsGlyphActive(caster, 85065u))
                 damage = damage * 88 / 100;
 
-            // 85066 连环过载雕文: Chain Lightning guaranteed 50% (35% PvP) overload arc via 85423 (3.5s ICD)
-            if (baseSid == 421u && IsGlyphActive(caster, 85066u) && ConsumePlayerGlyphIcd(caster, 85066u, 3500u))
+            // 85066 连环过载雕文 (Wave-2 pure-trap fix): Chain Lightning guaranteed 65% (45% PvP) overload arc (1.5s ICD; no double tank-cap/DR!)
+            if (baseSid == 421u && IsGlyphActive(caster, 85066u) && ConsumePlayerGlyphIcd(caster, 85066u, 1500u))
             {
                 uint32 const arc = IsPvpTarget(caster, target)
-                    ? (static_cast<uint32>(damage) * 35u / 100u)
-                    : (static_cast<uint32>(damage) * 50u / 100u);
-                DealGlyphSubDamage(caster, target, 85423u, arc);
+                    ? (static_cast<uint32>(damage) * 45u / 100u)
+                    : (static_cast<uint32>(damage) * 65u / 100u);
+                DealGlyphProportionalSubDamage(caster, target, target->GetGUID(), 85423u, arc);
             }
 
             // 85067 图腾聚爆雕文: Fire Nova +55% (+44% PvP 0.8 coeff) on BOTH 1535 base and 8349 triggered damage!
-            // Note: 8349 resolves synchronously inside HandleEffects BEFORE OnSpellCast destroys the Fire Totem,
-            // so checking live Fire Totem guarantees +55%/+44% applies on time without race!
             if ((baseSid == 1535u || baseSid == 8349u) && IsGlyphActive(caster, 85067u))
             {
                 bool const hasLiveFireTotem = !caster->m_SummonSlot[SUMMON_SLOT_TOTEM_FIRE].IsEmpty();
@@ -1423,13 +1489,13 @@ namespace Page4Glyphs
                     damage = IsPvpTarget(caster, target) ? (damage * 144 / 100) : (damage * 155 / 100);
             }
 
-            // 85068 三层急漩雕文: 3~4 stack Maelstrom Lightning Bolt -28% (-35% PvP)
+            // 85068 三层急漩雕文 (Wave-2 pure-trap fix): 3~4 stack Maelstrom Lightning Bolt penalty halved (-28% -> -12%, -18% PvP)
             if (baseSid == 403u && IsGlyphActive(caster, 85068u))
             {
                 if (Aura const* mw = caster->GetAura(53817u))
                 {
                     if (mw->GetStackAmount() >= 3 && mw->GetStackAmount() < 5)
-                        damage = IsPvpTarget(caster, target) ? (damage * 65 / 100) : (damage * 72 / 100);
+                        damage = IsPvpTarget(caster, target) ? (damage * 82 / 100) : (damage * 88 / 100);
                 }
             }
 
@@ -1456,7 +1522,7 @@ namespace Page4Glyphs
                         uint32 const cleave = IsPvpTarget(caster, sub)
                             ? std::min<uint32>(static_cast<uint32>(damage) * 60u / 100u, 3500u)
                             : (static_cast<uint32>(damage) * 80u / 100u);
-                        DealGlyphSubDamage(caster, sub, 85446u, cleave);
+                        DealGlyphProportionalSubDamage(caster, sub, target->GetGUID(), 85446u, cleave);
                     }
                 }
             }
@@ -1468,7 +1534,7 @@ namespace Page4Glyphs
                 std::list<Unit*> enemies;
                 FindNearbyEnemies(caster, target, 10.0f, 1u, target, enemies);
                 if (!enemies.empty())
-                    DealGlyphSubDamage(caster, enemies.front(), 85447u, subDmg);
+                    DealGlyphProportionalSubDamage(caster, enemies.front(), target->GetGUID(), 85447u, subDmg);
             }
 
             // 85082 嗜血魔爪雕文: Demonic Slash -22% dmg, heals 1.5% HP
@@ -1514,14 +1580,14 @@ namespace Page4Glyphs
             if (sInGlyphDerivedEffect || !target || !attacker || damage == 0)
                 return damage;
 
-            // 85064 岩灵合璧雕文: redirect 20% (10% PvP) of confirmed direct hits to LIVE Spirit Earth Elemental
+            // 85064 岩灵合璧雕文 (Wave-2 3x scale): redirect 35% (18% PvP) of confirmed direct hits to LIVE Spirit Earth Elemental
             if (Player* victim = target->ToPlayer())
             {
                 if ((damagetype == DIRECT_DAMAGE || damagetype == SPELL_DIRECT_DAMAGE) && IsGlyphActive(victim, 85064u))
                 {
                     if (Creature* elem = sPage4EffectState->FindActiveSpiritEarthElem(victim))
                     {
-                        uint32 const redirect = IsPvpTarget(victim, attacker) ? (damage * 10u / 100u) : (damage * 20u / 100u);
+                        uint32 const redirect = IsPvpTarget(victim, attacker) ? (damage * 18u / 100u) : (damage * 35u / 100u);
                         uint32 const actual = std::min(redirect, elem->GetHealth() > 1 ? (elem->GetHealth() - 1) : 0u);
                         if (actual > 0)
                         {
@@ -1542,7 +1608,7 @@ namespace Page4Glyphs
             if (sInGlyphDerivedEffect || !target || !attacker || damage == 0)
                 return;
 
-            // 85088 暴走魔仆雕文: bound pet melee damage +20%
+            // 85088 暴走魔仆雕文 (Wave-2 3x scale): bound pet melee damage +45% (was +20%)
             if (attacker->IsPet())
             {
                 if (Player* owner = attacker->GetOwner() ? attacker->GetOwner()->ToPlayer() : nullptr)
@@ -1554,7 +1620,7 @@ namespace Page4Glyphs
                             && snap.warlock85088PetGuid == attacker->GetGUID()
                             && IsGlyphActive(owner, 85088u))
                         {
-                            damage = damage * 120u / 100u;
+                            damage = damage * 145u / 100u;
                         }
                     }
                 }
@@ -1563,6 +1629,19 @@ namespace Page4Glyphs
 
             if (Player* plr = attacker->ToPlayer())
             {
+                // 85001 重盾破城雕文 (Wave-2): +8% physical melee dmg during 10s armor-rend window
+                if (plr->getClass() == CLASS_WARRIOR && IsGlyphActive(plr, 85001u))
+                {
+                    GlyphPlayerState const snap = CopyGlyphState(plr->GetGUID().GetCounter());
+                    if (snap.warrior85001ArmorRend.IsActive(getMSTime()))
+                        damage = damage * 108u / 100u;
+                }
+                // 85064 岩灵合璧雕文 (Wave-2 3x scale): -20% melee dmg while Spirit Earth Elem is live
+                if (plr->getClass() == CLASS_SHAMAN && IsGlyphActive(plr, 85064u)
+                    && sPage4EffectState->FindActiveSpiritEarthElem(plr))
+                {
+                    damage = damage * 80u / 100u;
+                }
                 // 85028 孤狼狩猎雕文
                 if (IsGlyphActive(plr, 85028u))
                 {
@@ -1571,9 +1650,9 @@ namespace Page4Glyphs
                     else
                         damage = damage * 82u / 100u;
                 }
-                // 85037 暗影飞镖雕文: -18% close melee within 5 yd
+                // 85037 暗影飞镖雕文 (Wave-2 fake dual-edge fix): close melee penalty raised -18% -> -30%!
                 if (IsGlyphActive(plr, 85037u) && plr->IsWithinDist(target, 5.0f))
-                    damage = damage * 82u / 100u;
+                    damage = damage * 70u / 100u;
             }
         }
 
@@ -1609,15 +1688,17 @@ namespace Page4Glyphs
                         heal = heal * 85u / 100u;
                     }
                 }
-                // 85024 共生兽血雕文: -10% healing received
+                // 85024 共生兽血雕文 (Wave-2 3x scale): -18% healing received (was -10%)
                 if (IsGlyphActive(tp, 85024u))
-                    heal = heal * 90u / 100u;
-                // 85085 透支分流雕文: 5s -30% external healing received after Life Tap
-                if (healer != target)
+                    heal = heal * 82u / 100u;
+                // 85049 暗影殉道雕文 (Wave-2 fake dual-edge fix): 4s -20% healing received after Shadow Martyr Mind Blast
                 {
                     GlyphPlayerState const snap = CopyGlyphState(tp->GetGUID().GetCounter());
-                    if (snap.warlock85085HealCut.IsActive(now) && IsGlyphActive(tp, 85085u))
-                        heal = heal * 70u / 100u;
+                    if (snap.priest85049HealCut.IsActive(now) && IsGlyphActive(tp, 85049u))
+                        heal = heal * 80u / 100u;
+                    // 85085 透支分流雕文 (Wave-2 3x scale): 5s -45% external healing received after Life Tap (was -30%)
+                    if (healer != target && snap.warlock85085HealCut.IsActive(now) && IsGlyphActive(tp, 85085u))
+                        heal = heal * 55u / 100u;
                 }
             }
 
@@ -1645,13 +1726,13 @@ namespace Page4Glyphs
                 // 85060 狂尸暗爪雕文: block Death Coil self-heal (47633) on Lichborne DK
                 if (healer == target && (baseSid == 47633u || baseSid == 47541u) && IsGlyphActive(hp, 85060u))
                     heal = 0;
-                // 85068 三层急漩雕文: 3~4 stack Maelstrom Healing Wave -28% (-35% in BG/Arena ONLY)
+                // 85068 三层急漩雕文 (Wave-2 pure-trap fix): 3~4 stack Maelstrom Healing Wave penalty halved (-28% -> -12%, -18% PvP)
                 if (baseSid == 331u && IsGlyphActive(hp, 85068u))
                 {
                     if (Aura const* mw = hp->GetAura(53817u))
                     {
                         if (mw->GetStackAmount() >= 3 && mw->GetStackAmount() < 5)
-                            heal = IsPvpHealContext(hp, target) ? (heal * 65u / 100u) : (heal * 72u / 100u);
+                            heal = IsPvpHealContext(hp, target) ? (heal * 82u / 100u) : (heal * 88u / 100u);
                     }
                 }
                 // 85069 奔涌潮汐雕文: Chain Heal primary target -25%, bounce to 2 extra injured allies at 75%/56%
@@ -1767,8 +1848,12 @@ namespace Page4Glyphs
             // ---- 1. Warrior (85001..85010) ----
             if (sid == 83322u && IsGlyphActive(player, 85001u))
             {
-                // 85001 重盾破城雕文 (Shield Charge): +6s CD, non-boss 1.5s knockdown
-                player->GetSpellHistory()->ModifyCooldown(sid, 6000);
+                // 85001 重盾破城雕文 (Wave-2 pure-trap fix): +2s CD (was +6s + 10 rage), non-boss 1.5s knockdown + 10s +8% armor-piercing physical window (works on Boss!)
+                player->GetSpellHistory()->ModifyCooldown(sid, 2000);
+                {
+                    std::lock_guard<std::mutex> lock(sGlyphMutex);
+                    sGlyphStates[guidLow].warrior85001ArmorRend.Set(now, 10000u);
+                }
                 if (target && !IsBossUnit(target))
                 {
                     ScopedDerivedEffectGuard guard;
@@ -1886,8 +1971,8 @@ namespace Page4Glyphs
             // ---- 2. Paladin (85011..85020) ----
             else if (sid == 83423u && IsGlyphActive(player, 85011u))
             {
-                // 85011 重炮天罚雕文 (Heavens Bombardment): +4s CD, extra holy shockwave via 85321
-                player->GetSpellHistory()->ModifyCooldown(sid, 4000);
+                // 85011 重炮天罚雕文 (Wave-2 fake dual-edge fix): +12s CD (+15% mana in ComputeGlyphExtraCost), extra holy shockwave via 85321
+                player->GetSpellHistory()->ModifyCooldown(sid, 12000);
                 if (target)
                 {
                     uint32 const wave = static_cast<uint32>(std::lround(
@@ -1917,19 +2002,19 @@ namespace Page4Glyphs
             }
             else if (baseSid == 26573u && IsGlyphActive(player, 85017u))
             {
-                // 85017 巡礼火环雕文 (Consecration): remove static ground DynObj & spawn 8s mobile holy fire ring around caster (no proc)
+                // 85017 巡礼火环雕文 (Wave-2 pure-trap fix): full 10s mobile ring, +30% tick damage, only +10% mana!
                 player->RemoveDynObject(sid);
                 uint32 const tickDmg = static_cast<uint32>(std::lround(
-                    110.0 + std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_HOLY)) * 0.10
-                    + std::max(0.0f, player->GetTotalAttackPowerValue(BASE_ATTACK)) * 0.06));
+                    (145.0 + std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_HOLY)) * 0.13
+                    + std::max(0.0f, player->GetTotalAttackPowerValue(BASE_ATTACK)) * 0.08)));
                 SpawnGlyphGroundZone(player, 85017u, 85325u,
                     player->GetPositionX(), player->GetPositionY(), player->GetPositionZ(),
-                    8.0f, 6u, 8u, tickDmg, true, false);
+                    8.0f, 6u, 10u, tickDmg, true, false);
             }
             else if ((sid == 20271u || sid == 53407u || sid == 53408u) && IsGlyphActive(player, 85019u))
             {
-                // 85019 狂热灌豆雕文 (Judgement): +3s CD
-                player->GetSpellHistory()->ModifyCooldown(sid, 3000);
+                // 85019 狂热灌豆雕文 (Wave-2 pure-trap fix): +1s CD (was +3s)
+                player->GetSpellHistory()->ModifyCooldown(sid, 1000);
             }
             else if (baseSid == 53385u && IsGlyphActive(player, 85020u) && ConsumePlayerGlyphIcd(player, 85020u, 1000u))
             {
@@ -2029,17 +2114,20 @@ namespace Page4Glyphs
             // ---- 4. Rogue (85031..85040) ----
             else if (sid == 83625u && IsGlyphActive(player, 85032u))
             {
-                // 85032 八方旋刃雕文 (Crimson Domain): +4s CD, 12 yd non-boss PvE AoE taunt + threat boost
+                // 85032 八方旋刃雕文 (Wave-2 3x scale): +4s CD + 20 energy; 12 yd 6-target AoE shadow-blade wave + massive threat (Boss-usable!) + non-boss taunt
                 player->GetSpellHistory()->ModifyCooldown(sid, 4000);
                 std::list<Unit*> enemies;
                 FindNearbyEnemies(player, player, 12.0f, 6u, nullptr, enemies);
+                uint32 const waveDmg = uint32(std::max(0.0f, player->GetTotalAttackPowerValue(BASE_ATTACK)) * 0.35f + 300u);
                 ScopedDerivedEffectGuard guard;
                 for (Unit* e : enemies)
                 {
-                    if (!e->IsControlledByPlayer() && !IsBossUnit(e))
+                    DealGlyphSubDamage(player, e, 85361u, IsPvpTarget(player, e) ? (waveDmg * 70u / 100u) : waveDmg);
+                    if (!e->IsControlledByPlayer())
                     {
-                        player->CastSpell(e, 355u, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
-                        e->AddThreat(player, 900.0f, SPELL_SCHOOL_MASK_NORMAL, info);
+                        if (!IsBossUnit(e))
+                            player->CastSpell(e, 355u, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
+                        e->AddThreat(player, 2800.0f, SPELL_SCHOOL_MASK_NORMAL, info);
                     }
                 }
             }
@@ -2108,10 +2196,11 @@ namespace Page4Glyphs
             // ---- 5. Priest (85041..85050) ----
             else if (sid == 83723u && IsGlyphActive(player, 85043u))
             {
-                // 85043 耀斑圣罚雕文 (Chastise Nova): +4s CD, +4% max mana, disorient non-bosses 1.5s PvE / 1.0s PvP (pure 0-dmg disorient 2094)
-                player->GetSpellHistory()->ModifyCooldown(sid, 4000);
-                player->ModifyPower(POWER_MANA, static_cast<int32>(player->GetMaxPower(POWER_MANA) * 4u / 100u));
+                // 85043 耀斑圣罚雕文 (Wave-2 pure-trap fix): +2s CD (was +4s), +4% mana (or +8% vs Boss!), disorient non-bosses 1.5s/1.0s
+                player->GetSpellHistory()->ModifyCooldown(sid, 2000);
                 Unit* center = target ? target : player;
+                bool const bossTarget = target && IsBossUnit(target);
+                player->ModifyPower(POWER_MANA, static_cast<int32>(player->GetMaxPower(POWER_MANA) * (bossTarget ? 8u : 4u) / 100u));
                 std::list<Unit*> enemies;
                 FindNearbyEnemies(player, center, 10.0f, 5u, nullptr, enemies);
                 ScopedDerivedEffectGuard guard;
@@ -2176,11 +2265,15 @@ namespace Page4Glyphs
             }
             else if (baseSid == 8092u && IsGlyphActive(player, 85049u) && player->GetHealthPct() >= 20.0f)
             {
-                // 85049 暗影殉道雕文 (Mind Blast): unabsorbable 6% max HP cost + shadow burst via 85387 (4s ICD)
-                ApplyUnabsorbableHpCost(player, player->GetMaxHealth() * 6u / 100u);
+                // 85049 暗影殉道雕文 (Wave-2 fake dual-edge fix): 10% MaxHP cost (was 6%) + 4s -20% healing received + shadow burst (4s ICD)
+                ApplyUnabsorbableHpCost(player, player->GetMaxHealth() * 10u / 100u);
+                {
+                    std::lock_guard<std::mutex> lock(sGlyphMutex);
+                    sGlyphStates[guidLow].priest85049HealCut.Set(now, 4000u);
+                }
                 if (target && target->IsAlive() && ConsumePlayerGlyphIcd(player, 85049u, 4000u))
                 {
-                    uint32 const burst = uint32(std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW)) * 0.35f + 350u);
+                    uint32 const burst = uint32(std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW)) * 0.42f + 420u);
                     DealGlyphSubDamage(player, target, 85387u, IsPvpTarget(player, target) ? (burst * 75u / 100u) : burst);
                 }
             }
@@ -2234,16 +2327,19 @@ namespace Page4Glyphs
             }
             else if (baseSid == 47541u && IsGlyphActive(player, 85060u))
             {
-                // 85060 狂尸暗爪雕文 (Death Coil): Ghoul shadow cleave on 3 enemies (1.5s ICD, PvP x0.7)
+                // 85060 狂尸暗爪雕文 (Wave-2 pure-trap fix): only +5 RP, stronger Ghoul cleave (0.50 AP + 380) & Boss-usable single-target bite!
                 if (Pet* ghoul = player->GetPet())
                 {
                     if (ghoul->IsAlive() && ConsumePlayerGlyphIcd(player, 85060u, 1500u))
                     {
                         std::list<Unit*> enemies;
                         FindNearbyEnemies(player, ghoul, 6.0f, 3u, nullptr, enemies);
-                        uint32 const claw = uint32(std::max(0.0f, player->GetTotalAttackPowerValue(BASE_ATTACK)) * 0.35f + 260u);
-                        for (Unit* e : enemies)
-                            DealGlyphSubDamage(player, e, 85409u, IsPvpTarget(player, e) ? (claw * 70u / 100u) : claw);
+                        uint32 const claw = uint32(std::max(0.0f, player->GetTotalAttackPowerValue(BASE_ATTACK)) * 0.50f + 380u);
+                        if (enemies.empty() && target && target->IsAlive() && !player->IsFriendlyTo(target))
+                            DealGlyphSubDamage(player, target, 85409u, IsPvpTarget(player, target) ? (claw * 70u / 100u) : claw);
+                        else
+                            for (Unit* e : enemies)
+                                DealGlyphSubDamage(player, e, 85409u, IsPvpTarget(player, e) ? (claw * 70u / 100u) : claw);
                     }
                 }
             }
@@ -2264,8 +2360,8 @@ namespace Page4Glyphs
             }
             else if (baseSid == 421u && IsGlyphActive(player, 85066u))
             {
-                // 85066 连环过载雕文 (Chain Lightning): +3.5s CD
-                player->GetSpellHistory()->ModifyCooldown(sid, 3500);
+                // 85066 连环过载雕文 (Wave-2 pure-trap fix): +1.5s CD (was +3.5s)
+                player->GetSpellHistory()->ModifyCooldown(sid, 1500);
             }
             else if (baseSid == 1535u && IsGlyphActive(player, 85067u))
             {
@@ -2316,10 +2412,10 @@ namespace Page4Glyphs
                     for (Unit* ally : allies)
                         DealGlyphSubHeal(player, ally, ripple);
                 }
-                // 85073 逆时微盾雕文 (Time Stitch): +3s CD, 4s temporal micro-shield (does NOT stack with Ice Barrier)
+                // 85073 逆时微盾雕文 (Wave-2 pure-trap fix): +1s CD (was +3s), stronger 6s temporal micro-shield (0.75 SP, cap 14% MaxHP)
                 if (IsGlyphActive(player, 85073u))
                 {
-                    player->GetSpellHistory()->ModifyCooldown(sid, 3000);
+                    player->GetSpellHistory()->ModifyCooldown(sid, 1000);
                     if (target && target->IsAlive() && target->IsFriendlyTo(player) && ConsumePlayerGlyphIcd(player, 85073u, 1000u))
                     {
                         bool hasIceBarrier = false;
@@ -2335,8 +2431,8 @@ namespace Page4Glyphs
                         if (!hasIceBarrier && Page4Talents::Page4EffectStateMgr::IsRegisteredSpell(Page4Talents::Page4SpellIds::MAGE_STASIS_SHIELD))
                         {
                             int32 const absorb = static_cast<int32>(std::lround(std::min(
-                                std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_ARCANE)) * 0.45,
-                                static_cast<double>(target->GetMaxHealth()) * 0.10)));
+                                std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_ARCANE)) * 0.75,
+                                static_cast<double>(target->GetMaxHealth()) * 0.14)));
                             if (absorb > 0)
                             {
                                 ScopedDerivedEffectGuard guard;
@@ -2344,7 +2440,7 @@ namespace Page4Glyphs
                                 args.AddSpellBP0(absorb);
                                 player->CastSpell(target, Page4Talents::Page4SpellIds::MAGE_STASIS_SHIELD, args);
                                 if (Aura* sh = target->GetAura(Page4Talents::Page4SpellIds::MAGE_STASIS_SHIELD, player->GetGUID()))
-                                    sh->SetDuration(4000);
+                                    sh->SetDuration(6000);
                             }
                         }
                     }
@@ -2450,9 +2546,9 @@ namespace Page4Glyphs
             }
             else if (baseSid == 1454u && IsGlyphActive(player, 85085u))
             {
-                // 85085 透支分流雕文 (Life Tap): +40% bonus mana + 5s -30% external healing received
+                // 85085 透支分流雕文 (Wave-2 3x scale): +100% bonus mana (was +40%) + 5s -45% external healing received (was -30%)
                 int32 const bonusMana = static_cast<int32>(std::lround(
-                    (600.0 + std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW)) * 0.50) * 0.40));
+                    600.0 + std::max(0, player->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW)) * 0.50));
                 if (bonusMana > 0)
                     player->ModifyPower(POWER_MANA, bonusMana);
                 std::lock_guard<std::mutex> lock(sGlyphMutex);
@@ -2519,8 +2615,8 @@ namespace Page4Glyphs
             // ---- 10. Druid (85091..85100) ----
             else if (sid == 84124u && IsGlyphActive(player, 85094u))
             {
-                // 85094 枯木逢春雕文 (Ironbark Sanctuary): heal live Treants to 100% HP & double volley speed for 8s
-                sPage4EffectState->TriggerDruidTreantFrenzy(player, 8000u);
+                // 85094 枯木逢春雕文 (Wave-2 3x scale): heal live Treants to 100% HP, double volley speed & +30% dmg for 15s (was 8s)
+                sPage4EffectState->TriggerDruidTreantFrenzy(player, 15000u);
             }
             else if (baseSid == 48505u && IsGlyphActive(player, 85095u))
             {
@@ -2718,9 +2814,10 @@ namespace Page4Glyphs
                 && victim->HasAura(Page4Talents::Page4SpellIds::SHAMAN_SELF_EARTH_SHIELD)
                 && ConsumePlayerGlyphIcd(victim, 85062u, 1500u))
             {
-                uint32 const ref = CapReflectDamage(victim, damage * 20u / 100u);
+                // 85062 大地反刺雕文 (Wave-2 3x scale): 45% reflect (under 3% MaxHP/s cap) + 5% base mana (was 20% + 2%)
+                uint32 const ref = CapReflectDamage(victim, damage * 45u / 100u);
                 DealGlyphSubDamage(victim, attacker, 85422u, ref);
-                victim->ModifyPower(POWER_MANA, static_cast<int32>(victim->GetCreateMana() * 2u / 100u));
+                victim->ModifyPower(POWER_MANA, static_cast<int32>(victim->GetCreateMana() * 5u / 100u));
             }
         }
 
@@ -2786,11 +2883,12 @@ namespace Page4Glyphs
             {
                 if (Player* plr = ownerUnit->ToPlayer())
                 {
-                    if (ConsumePlayerGlyphIcd(plr, 85024u, 1000u))
+                    // 85024 共生兽血雕文 (Wave-2 3x scale): 6% Pet MaxHP heal (was 2%) on 1.5s ICD
+                    if (ConsumePlayerGlyphIcd(plr, 85024u, 1500u))
                     {
                         if (Pet* pet = plr->GetPet())
                             if (pet->IsAlive())
-                                DealGlyphSubHeal(plr, pet, pet->GetMaxHealth() * 2u / 100u);
+                                DealGlyphSubHeal(plr, pet, pet->GetMaxHealth() * 6u / 100u);
                     }
                 }
             }
@@ -2798,12 +2896,13 @@ namespace Page4Glyphs
             {
                 if (Player* wl = ownerUnit->GetOwner() ? ownerUnit->GetOwner()->ToPlayer() : nullptr)
                 {
+                    // 85088 暴走魔仆雕文 (Wave-2 3x scale): 90% cleave on up to 3 enemies (was 60% on 2)
                     if (ConsumePlayerGlyphIcd(wl, 85088u, 1000u))
                     {
                         std::list<Unit*> enemies;
-                        FindNearbyEnemies(wl, target, 6.0f, 2u, target, enemies);
+                        FindNearbyEnemies(wl, target, 6.0f, 3u, target, enemies);
                         for (Unit* e : enemies)
-                            DealGlyphSubDamage(wl, e, 85466u, dInfo->GetDamage() * 60u / 100u);
+                            DealGlyphSubDamage(wl, e, 85466u, dInfo->GetDamage() * 90u / 100u);
                     }
                 }
             }

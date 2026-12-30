@@ -227,6 +227,10 @@ namespace Page4Talents
         std::unordered_set<uint64> mageRewindFieldActiveAllies;
         std::unordered_map<uint64, uint32> mageRewindFieldRecordedDmg;
         uint32 mageEvocationLastTickMs = 0;
+        int32 mageDispelHasteRating = 0;
+        uint32 mageDispelHasteStartMs = 0;
+        Spell const* mageChronoPurifySpell = nullptr;
+        uint32 mageChronoPurifyPreCurseCount = 0;
 
         // DK · Necromancer runtime state
         RollingWindowCapTracker dkRpCapTracker{ RollingWindowCapTracker::DEFAULT_WINDOW_MS };
@@ -236,8 +240,14 @@ namespace Page4Talents
         uint32 dkSoulInfusionLastMs = 0;
         int32 dkAppliedSpellCritRating = 0;
         int32 dkAppliedSpellHasteRating = 0;
+        int32 dkLichFormHasteRating = 0;
         SpellModifier* dkLichFormCastMod = nullptr;
+        SpellModifier* dkLichFormRpCostMod = nullptr;
         SpellModifier* dkSoulInfusionCostMod = nullptr;
+        ObjectGuid dkGhoulFrenzyPetGuid;
+        float dkGhoulFrenzyPct = 0.0f;
+        uint32 dkGhoulFrenzyStartMs = 0;
+        uint32 dkGhoulLungeLastMs = 0;
         int32 dk85054PendingMicroShield = 0;
         bool dk85054MicroShieldActive = false;
         std::vector<ObjectGuid> dkFrostboneSummons;
@@ -249,6 +259,11 @@ namespace Page4Talents
         float shamanAppliedBlockValueFlat = 0.0f;
         float shamanAppliedMaelstromArmorFlat = 0.0f;
         uint32 shamanMaelstromArmorStartMs = 0;
+        float shamanAppliedBlockArmorFlat = 0.0f;
+        uint8 shamanBlockArmorStacks = 0;
+        uint32 shamanBlockBuffStartMs = 0;
+        uint32 shamanEarthShatterManaLastMs = 0;
+        uint32 shamanTremorSilenceLastMs = 0;
         Spell const* shamanMaelstromPendingSpell = nullptr;
         uint32 shamanMaelstrom5StackPendingMs = 0;
         uint32 shamanSelfEarthShieldLastMs = 0;
@@ -261,6 +276,7 @@ namespace Page4Talents
         // Warrior · Gladiator runtime state
         bool warriorStanceActive = false;
         uint32 warriorComboResetLastMs = 0;
+        bool warriorR3NextShieldSlamEmpowered = false;
         uint32 warriorBloodsandLastMs = 0;
 
         // Paladin · Inquisition runtime state
@@ -273,6 +289,7 @@ namespace Page4Talents
 
         // Rogue · Blade-Dancer Tank runtime state
         bool rogueStanceActive = false;
+        float rogueAppliedLeatherArmorFlat = 0.0f;
         uint32 rogueRiposteLastMs = 0;
         uint32 rogueBloodDanceLastMs = 0;
         uint32 rogueThroatSealStartMs = 0;
@@ -282,10 +299,16 @@ namespace Page4Talents
         uint32 priestCanticleLastMs = 0;
         uint32 priestFeatherLastMs = 0;
         bool priestSurgeReady = false;
+        uint8 priestSanctityStacks = 0;
+        uint32 priestSanctityLastMs = 0;
+        uint32 priestSanctityEmpowerUntilMs = 0;
 
         // Warlock · Dark Apotheosis Tank runtime state
         bool warlockStanceActive = false;
+        float warlockAppliedClothArmorFlat = 0.0f;
         uint32 warlockFelbloodLastMs = 0;
+        uint32 warlockFelbloodDrStartMs = 0;
+        uint32 warlockNetherfireEmpowerStartMs = 0;
         uint32 warlockSoulLeechLastMs = 0;
         uint32 warlockSlashCastCount = 0;
         RollingWindowCapTracker warlockManaCapTracker{ RollingWindowCapTracker::DEFAULT_WINDOW_MS };
@@ -296,6 +319,13 @@ namespace Page4Talents
         uint32 druidVerdantSapLastMs = 0;
         uint32 druidSymbiosisManaLastMs = 0;
         uint32 druidIronbarkReflectLastMs = 0;
+        uint32 druidBrambleReflectLastMs = 0;
+        uint32 druidFreeBramblesLastMs = 0;
+        uint8 druidWrathCount = 0;
+        uint8 druidSporeProcCount = 0;
+        bool druidFreeBramblesReady = false;
+        SpellModifier* druidFreeBramblesCostMod = nullptr;
+        std::unordered_map<uint64, uint8> druidTreantVulnStacks;
         uint32 druidTreantFrenzyStartMs = 0;
         uint32 druidTreantFrenzyDurationMs = 0;
         std::vector<ObjectGuid> druidAncientTreantSummons;
@@ -347,20 +377,33 @@ namespace Page4Talents
         [[nodiscard]] std::size_t GetActiveShamanStanceCount() const { return _activeShamanStanceGuids.size(); }
 
         void OnPlayerSpellCast(Player* player, Spell* spell);
+        void OnPlayerResurrect(Player* player, float restorePercent = 0.0f);
         void OnPlayerLevelChanged(Player* player);
         void OnPlayerAfterUpdateMaxHealth(Player* player, float& value);
 
-        // Batch-1 stat & mechanic synchronization helpers
+        // Batch-1 & Wave-2 stat & mechanic synchronization helpers
         void SyncDkSoulInfusionStats(Player* player);
         void ClearDkSoulInfusionStats(Player* player);
         void SetDkLichFormCastMod(Player* player, bool apply);
         void SetDkSoulInfusionCostMod(Player* player, uint8 rank, bool apply);
+        void SyncDkGhoulFrenzy(Player* dk, Unit* pet, uint8 rank);
+        void ClearDkGhoulFrenzy(Player* dk);
         void ApplyDk85054MicroShield(Player* dk);
         bool ConsumeDk85054PendingMicroShield(uint32 guidLow, int32& outAmount);
         bool ConsumeDk85054MicroShieldActive(uint32 guidLow);
         void SyncShamanTankStatMods(Player* player);
         void ClearShamanTankStatMods(Player* player);
-        void SyncShamanMaelstromArmor(Player* player, bool apply);
+        void SyncShamanMaelstromArmor(Player* player, bool apply, uint8 rank = 5);
+        void OnShamanShieldBlockBuff(Player* player, uint8 rank);
+        void ClearShamanShieldBlockBuff(Player* player);
+        void SyncRogueTankStatMods(Player* player);
+        void ClearRogueTankStatMods(Player* player);
+        void SyncWarlockTankStatMods(Player* player);
+        void ClearWarlockTankStatMods(Player* player);
+        void SyncMageDispelHaste(Player* player, bool apply);
+        void SetDruidFreeBramblesCostMod(Player* druid, bool apply);
+        void OnDruidTreantThornHit(Player* druid, Unit* victim);
+        [[nodiscard]] double GetDruidTreantVulnBonus(uint32 druidGuidLow, ObjectGuid targetGuid) const;
         void MarkShamanMaelstromWavePending(uint32 guidLow, Spell const* spell);
         bool ConsumeShamanMaelstromWavePending(uint32 guidLow, Spell const* spell);
         void RegisterMageEvocationChannel(Player* mage);
@@ -409,6 +452,9 @@ namespace Page4Talents
         std::unordered_set<uint32> _pendingRockbiterRecheckGuids;
         std::unordered_set<uint32> _activeEvocationMageGuids;
         std::unordered_set<uint32> _activeMaelstromArmorGuids;
+        std::unordered_set<uint32> _activeShamanBlockBuffGuids;
+        std::unordered_set<uint32> _activeMageDispelHasteGuids;
+        std::unordered_set<uint32> _activeDkGhoulFrenzyGuids;
         std::unordered_set<uint32> _activeRewindFieldMageGuids;
         std::unordered_map<uint32, std::deque<std::pair<uint32, uint32>>> _recentDamageHistory;
         uint32 _stancePollIntervalMs = PAGE4_DEFAULT_SHAMAN_STANCE_POLL_INTERVAL_MS;

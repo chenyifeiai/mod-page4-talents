@@ -184,6 +184,13 @@ struct npc_page4_shaman_spirit_earth_elem : public ScriptedAI
 
         if (Player* shaman = summoner ? summoner->ToPlayer() : nullptr)
         {
+            // Wave-2 3x scale: Glyph 85064 (岩灵合璧雕文) boosts Spirit Earth Elemental MaxHP by +40%
+            if (Page4Glyphs::IsGlyphActive(shaman, 85064u))
+            {
+                uint32 const boostedHp = std::max<uint32>(1u, static_cast<uint32>(me->GetMaxHealth() * 140u / 100u));
+                me->SetMaxHealth(boostedHp);
+                me->SetHealth(boostedHp);
+            }
             sPage4EffectState->RegisterEarthElemSummon(shaman, me->GetGUID());
             if (Unit* target = shaman->GetSelectedUnit())
             {
@@ -371,6 +378,9 @@ struct npc_page4_druid_ancient_treant : public ScriptedAI
                             }
                             if (druid->HasAura(Page4Talents::Page4SpellIds::DRUID_AVATAR_NORDRASSIL))
                                 mult *= (1.0 + Page4Talents::DruidGrovekeeper::AVATAR_NATURE_DMG_BONUS);
+                            // Wave-2 3x scale: Glyph 85094 (枯木逢春雕文) frenzy grants +30% thorn damage in addition to 2x volley speed!
+                            if (sPage4EffectState->IsDruidTreantFrenzyActive(druid->GetGUID().GetCounter()))
+                                mult *= 1.30;
                             // Glyph 85091 (双生树灵雕文): primary Treant keeps 100%, companion sapling strictly capped at 40%
                             if (sPage4EffectState->IsDruidSaplingSummon(druid->GetGUID().GetCounter(), me->GetGUID()))
                                 mult *= 0.40;
@@ -383,11 +393,13 @@ struct npc_page4_druid_ancient_treant : public ScriptedAI
                         if (scaledDmg > 0)
                             args.AddSpellBP0(scaledDmg);
                         me->CastSpell(victim, thornSpellId, args);
+                        if (Player* druid = me->GetOwner() ? me->GetOwner()->ToPlayer() : nullptr)
+                            sPage4EffectState->OnDruidTreantThornHit(druid, victim);
                     }
                 }
             }
 
-            // Glyph 85094 (枯木逢春雕文): double volley speed (1000ms vs 2000ms) during 8s Ironbark frenzy
+            // Glyph 85094 (枯木逢春雕文): double volley speed (1000ms vs 2000ms) during 15s Ironbark frenzy
             uint32 nextIntervalMs = Page4Talents::DruidGrovekeeper::ANCIENT_TREANT_VOLLEY_INTERVAL_MS;
             if (Player* druid = me->GetOwner() ? me->GetOwner()->ToPlayer() : nullptr)
             {

@@ -184,6 +184,7 @@ namespace
                 PLAYERHOOK_ON_DELETE_FROM_DB,
                 PLAYERHOOK_ON_LOGOUT,
                 PLAYERHOOK_ON_PLAYER_JUST_DIED,
+                PLAYERHOOK_ON_PLAYER_RESURRECT,
                 PLAYERHOOK_ON_SPELL_CAST,
                 PLAYERHOOK_ON_EQUIP,
                 PLAYERHOOK_ON_UNEQUIP_ITEM,
@@ -236,6 +237,11 @@ namespace
         void OnPlayerJustDied(Player* player) override
         {
             sPage4TalentLedger->OnPlayerJustDied(player);
+        }
+
+        void OnPlayerResurrect(Player* player, float restore_percent, bool& /*applySickness*/) override
+        {
+            sPage4EffectState->OnPlayerResurrect(player, restore_percent);
         }
 
         void OnPlayerSpellCast(Player* player, Spell* spell, bool /*skipCheck*/) override

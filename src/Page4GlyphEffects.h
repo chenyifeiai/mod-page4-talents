@@ -6,6 +6,7 @@
 #define PAGE4_GLYPH_EFFECTS_H
 
 #include "Define.h"
+#include "ObjectGuid.h"
 
 class Player;
 class Unit;
@@ -33,6 +34,10 @@ namespace Page4Glyphs
     void SpawnGlyphGroundZone(Player* caster, uint32 glyphAuraId, uint32 subSpellId,
         float x, float y, float z, float radius, uint32 maxTargets,
         uint32 totalTicks, uint32 tickDamage, bool addHighThreat, bool applySlow);
+
+    // True strictly while executing a proportional-to-parent-damage glyph sub-spell (e.g. 85066/85012/85041)
+    // whose parent hit already passed PreLogTankCap (+ target DR when victimGuid == primaryTargetGuid).
+    bool IsInGlyphProportionalSubSpell(ObjectGuid victimGuid, bool& outSkipTargetMitigation);
 }
 
 void AddSC_mod_page4_glyph_effects();
