@@ -30,6 +30,7 @@
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "ObjectAccessor.h"
+#include "Page4GlyphEffects.h"
 #include "Page4TalentCoefficients.h"
 #include "Page4TalentEffects.h"
 #include "Player.h"
@@ -137,8 +138,16 @@ struct npc_page4_dk_elite_skeletal_mage : public ScriptedAI
                     {
                         CastSpellExtraArgs args(TRIGGERED_DISALLOW_PROC_EVENTS);
                         int32 const baseDmg = spellInfo->Effects[EFFECT_0].CalcValue(me);
+                        double ownerSpBonus = 0.0;
+                        if (Player* dk = me->GetOwner() ? me->GetOwner()->ToPlayer() : nullptr)
+                        {
+                            Page4Talents::Page4RuntimeCoefficients const& coeffs = Page4Talents::GetRuntimeCoefficients();
+                            double const effSp = static_cast<double>(std::max(0, dk->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_SHADOW)))
+                                + std::max(0.0f, dk->GetStat(STAT_STRENGTH)) * coeffs.dkStrToSpRatio;
+                            ownerSpBonus = effSp * 0.12;
+                        }
                         int32 const scaledDmg = static_cast<int32>(std::lround(
-                            static_cast<double>(baseDmg) * Page4Talents::DkNecromancer::FROSTBONE_LORD_VOLLEY_DMG_SCALE));
+                            (static_cast<double>(baseDmg) + ownerSpBonus) * Page4Talents::DkNecromancer::FROSTBONE_LORD_VOLLEY_DMG_SCALE));
                         if (scaledDmg > 0)
                             args.AddSpellBP0(scaledDmg);
                         me->CastSpell(victim, shadowBoltSpellId, args);
@@ -296,7 +305,16 @@ struct npc_page4_druid_ancient_treant : public ScriptedAI
             Milliseconds(Page4Talents::DruidGrovekeeper::ANCIENT_TREANT_VOLLEY_INTERVAL_MS));
 
         if (Player* druid = summoner ? summoner->ToPlayer() : nullptr)
+        {
+            // Glyph 85091 (双生树灵雕文): Ancient Treant max health reduced by 35%
+            if (Page4Glyphs::IsGlyphActive(druid, 85091u))
+            {
+                uint32 const scaledHp = std::max<uint32>(1u, static_cast<uint32>(me->GetMaxHealth() * 65u / 100u));
+                me->SetMaxHealth(scaledHp);
+                me->SetHealth(scaledHp);
+            }
             sPage4EffectState->RegisterAncientTreantSummon(druid, me->GetGUID());
+        }
     }
 
     void SelectOwnerTarget()
@@ -353,6 +371,9 @@ struct npc_page4_druid_ancient_treant : public ScriptedAI
                             }
                             if (druid->HasAura(Page4Talents::Page4SpellIds::DRUID_AVATAR_NORDRASSIL))
                                 mult *= (1.0 + Page4Talents::DruidGrovekeeper::AVATAR_NATURE_DMG_BONUS);
+                            // Glyph 85091 (双生树灵雕文): primary Treant keeps 100%, companion sapling strictly capped at 40%
+                            if (sPage4EffectState->IsDruidSaplingSummon(druid->GetGUID().GetCounter(), me->GetGUID()))
+                                mult *= 0.40;
                         }
 
                         CastSpellExtraArgs args(TRIGGERED_DISALLOW_PROC_EVENTS);
@@ -366,9 +387,14 @@ struct npc_page4_druid_ancient_treant : public ScriptedAI
                 }
             }
 
-            _events.ScheduleEvent(
-                EVENT_BRAMBLE_THORN_VOLLEY,
-                Milliseconds(Page4Talents::DruidGrovekeeper::ANCIENT_TREANT_VOLLEY_INTERVAL_MS));
+            // Glyph 85094 (枯木逢春雕文): double volley speed (1000ms vs 2000ms) during 8s Ironbark frenzy
+            uint32 nextIntervalMs = Page4Talents::DruidGrovekeeper::ANCIENT_TREANT_VOLLEY_INTERVAL_MS;
+            if (Player* druid = me->GetOwner() ? me->GetOwner()->ToPlayer() : nullptr)
+            {
+                if (sPage4EffectState->IsDruidTreantFrenzyActive(druid->GetGUID().GetCounter()))
+                    nextIntervalMs = std::max<uint32>(500u, nextIntervalMs / 2u);
+            }
+            _events.ScheduleEvent(EVENT_BRAMBLE_THORN_VOLLEY, Milliseconds(nextIntervalMs));
         }
     }
 

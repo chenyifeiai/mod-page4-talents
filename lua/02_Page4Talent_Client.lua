@@ -16,6 +16,26 @@
 local AIO = AIO or require("AIO")
 if AIO.AddAddon() then return end
 
+-- Tier-1 Keystone two-step confirmation dialog (registered at addon load so BOTH native
+-- PlayerTalentFrame and DragonUI StandaloneFrame always show it before switching forms)
+if StaticPopupDialogs and not StaticPopupDialogs["SOULCORE_PAGE4_CONFIRM_KEYSTONE"] then
+    StaticPopupDialogs["SOULCORE_PAGE4_CONFIRM_KEYSTONE"] = {
+        text = "确定学习第 4 页首格核心天赋 |cffffd700【%s · %s】|r 吗？\n\n学习后将立即激活该职业的第 4 系进阶形态与定位约束。\n|cff90ee90（若需回退或改换流派，随时可在职业训练师处洗天赋返还全部点数）|r",
+        button1 = "确定切换",
+        button2 = "再想想",
+        OnAccept = function(self, data)
+            local payload = data or self.data
+            if payload and payload.nodeId then
+                AIO.Handle("SoulcorePage4", "LearnNode", payload.spec or 0, payload.nodeId)
+            end
+        end,
+        timeout = 0,
+        whileDead = true,
+        hideOnEscape = true,
+        preferredIndex = 3,
+    }
+end
+
 local PAGE4_TAB_ID = 5
 local NUM_COLS = 4
 local NUM_TIERS = 4
@@ -314,6 +334,97 @@ end
 -- ============================================================================
 -- Native Canvas Construction Inside PlayerTalentFrameScrollFrame
 -- ============================================================================
+
+-- Real-time WoW-style dynamic number annotations (reads live AP / SP / MaxHP / Level)
+local function getLivePlayerStats()
+    local lv = (UnitLevel and UnitLevel("player")) or 1
+    local ap = 0
+    if UnitAttackPower then
+        local okA, b, p, n = pcall(UnitAttackPower, "player")
+        if okA then ap = math.max(0, math.floor((b or 0) + (p or 0) + (n or 0))) end
+    end
+    local sp = 0
+    if GetSpellBonusHealing then
+        local okH, h = pcall(GetSpellBonusHealing)
+        if okH and (h or 0) > sp then sp = h end
+    end
+    if GetSpellBonusDamage then
+        for sch = 2, 7 do
+            local okD, d = pcall(GetSpellBonusDamage, sch)
+            if okD and (d or 0) > sp then sp = d end
+        end
+    end
+    sp = math.max(0, math.floor(sp))
+    local hp = 0
+    if UnitHealthMax then
+        local okHp, v = pcall(UnitHealthMax, "player")
+        if okHp and v then hp = math.max(0, math.floor(v)) end
+    end
+    return lv, ap, sp, hp
+end
+
+local function formatLiveTalentText(text)
+    if type(text) ~= "string" or text == "" then return text end
+    local ok, res = pcall(function()
+        local lv, ap, sp, hp = getLivePlayerStats()
+        local out = text
+        if sp > 0 then
+            out = out:gsub("法术强度(%d+%.?%d*)%%", function(pct)
+                local val = math.floor(sp * (tonumber(pct) or 0) / 100 + 0.5)
+                return string.format("法术强度%s%%（约%d点）", pct, val)
+            end)
+            out = out:gsub("(%d+%.?%d*)%%法术强度", function(pct)
+                local val = math.floor(sp * (tonumber(pct) or 0) / 100 + 0.5)
+                return string.format("%s%%法术强度（约%d点）", pct, val)
+            end)
+        end
+        if ap > 0 then
+            out = out:gsub("攻击强度(%d+%.?%d*)%%", function(pct)
+                local val = math.floor(ap * (tonumber(pct) or 0) / 100 + 0.5)
+                return string.format("攻击强度%s%%（约%d点）", pct, val)
+            end)
+            out = out:gsub("(%d+%.?%d*)%%攻击强度", function(pct)
+                local val = math.floor(ap * (tonumber(pct) or 0) / 100 + 0.5)
+                return string.format("%s%%攻击强度（约%d点）", pct, val)
+            end)
+        end
+        if hp > 0 then
+            out = out:gsub("最大生命值的(%d+%.?%d*)%%", function(pct)
+                local val = math.floor(hp * (tonumber(pct) or 0) / 100 + 0.5)
+                return string.format("最大生命值的%s%%（约%d点）", pct, val)
+            end)
+            out = out:gsub("最大生命值(%d+%.?%d*)%%", function(pct)
+                local val = math.floor(hp * (tonumber(pct) or 0) / 100 + 0.5)
+                return string.format("最大生命值%s%%（约%d点）", pct, val)
+            end)
+        end
+        return out
+    end)
+    return (ok and res) or text
+end
+
+-- Hook action-bar spell tooltips for Page-4 active spells to show live scaling estimates
+local LIVE_SPELL_ESTIMATES = {
+    ["时间缝合"] = function(lv, ap, sp) return string.format("当前实时治疗预估：约 %d 点生命值", math.floor(1400 + sp * 0.55 + 0.5)) end,
+    ["侧翼打击"] = function(lv, ap, sp) return string.format("当前实时协同加成：约 %d 点物理伤害", math.floor(ap * 0.50 + 0.5)) end,
+    ["荒野旋斩"] = function(lv, ap, sp) return string.format("当前实时范围打击基准：约 %d 点（含当前攻强）", math.floor(310 + ap * 0.42 + 0.5)) end,
+    ["白骨箭"]   = function(lv, ap, sp) return string.format("当前实时法术伤害预估：约 %d 点", math.floor(520 + sp * 0.72 + 0.5)) end,
+    ["圣光裁决箭"] = function(lv, ap, sp) return string.format("当前实时神圣伤害预估：约 %d 点", math.floor(420 + sp * 0.65 + 0.5)) end,
+}
+if GameTooltip and GameTooltip.HookScript then
+    pcall(function()
+        GameTooltip:HookScript("OnTooltipSetSpell", function(tt)
+            local ok, name = pcall(tt.GetSpell, tt)
+            if ok and name and LIVE_SPELL_ESTIMATES[name] then
+                local lv, ap, sp = getLivePlayerStats()
+                local msg = LIVE_SPELL_ESTIMATES[name](lv, ap, sp)
+                tt:AddLine(msg, 0.4, 1.0, 0.5, true)
+                tt:Show()
+            end
+        end)
+    end)
+end
+
 local function showNodeTooltip(btn)
     local nd = btn.nodeDef
     if not nd then return end
@@ -357,7 +468,7 @@ local function showNodeTooltip(btn)
     if isActiveGrp then
         if s and (not s.isUnlocked or s.isPreviewOnly) then
             local clsId = getPlayerClassId()
-            local reqLv = (C and C.GetUnlockLevel and C.GetUnlockLevel(clsId)) or ((clsId == 6) and 55 or 30)
+            local reqLv = (C and C.GetUnlockLevel and C.GetUnlockLevel(clsId)) or ((clsId == 6) and ((C and C.DK_UNLOCK_LEVEL) or 55) or ((C and C.UNLOCK_LEVEL) or 30))
             GameTooltip:AddLine(string.format("需要等级 %d", reqLv), 1.0, 0.1, 0.1)
         end
         if page4Used < reqPts then
@@ -380,19 +491,19 @@ local function showNodeTooltip(btn)
     local ranks = nd.ranks
     if type(ranks) == "table" and #ranks > 0 then
         if rk <= 0 then
-            GameTooltip:AddLine(ranks[1], 1.0, 0.82, 0.0, true)
+            GameTooltip:AddLine(formatLiveTalentText(ranks[1]), 1.0, 0.82, 0.0, true)
         elseif rk < maxRk then
-            GameTooltip:AddLine(ranks[rk] or ranks[1], 1.0, 0.82, 0.0, true)
+            GameTooltip:AddLine(formatLiveTalentText(ranks[rk] or ranks[1]), 1.0, 0.82, 0.0, true)
             if ranks[rk + 1] then
                 GameTooltip:AddLine(" ")
                 GameTooltip:AddLine(_G.TOOLTIP_TALENT_NEXT_RANK or "下一等级：", 1.0, 1.0, 1.0)
-                GameTooltip:AddLine(ranks[rk + 1], 1.0, 0.82, 0.0, true)
+                GameTooltip:AddLine(formatLiveTalentText(ranks[rk + 1]), 1.0, 0.82, 0.0, true)
             end
         else
-            GameTooltip:AddLine(ranks[maxRk] or ranks[#ranks], 1.0, 0.82, 0.0, true)
+            GameTooltip:AddLine(formatLiveTalentText(ranks[maxRk] or ranks[#ranks]), 1.0, 0.82, 0.0, true)
         end
     elseif nd.desc then
-        GameTooltip:AddLine(nd.desc, 1.0, 0.82, 0.0, true)
+        GameTooltip:AddLine(formatLiveTalentText(nd.desc), 1.0, 0.82, 0.0, true)
     end
 
     if nd.excl and nd.excl > 0 and not btn.exclLocked then
@@ -407,13 +518,15 @@ local function showNodeTooltip(btn)
     GameTooltip:Show()
 end
 
-local function buildNativeCanvas()
-    if Canvas or not PlayerTalentFrameScrollFrame then return Canvas end
+local function buildNativeCanvas(parentOverride)
+    if Canvas then return Canvas end
+    local host = parentOverride or PlayerTalentFrameScrollFrame or UIParent
+    if not host then return nil end
 
-    local c = CreateFrame("Frame", "SoulcorePage4NativeCanvas", PlayerTalentFrameScrollFrame)
+    local c = CreateFrame("Frame", "SoulcorePage4NativeCanvas", host)
     c:SetWidth(296)
     c:SetHeight(332)
-    c:SetPoint("TOPLEFT", PlayerTalentFrameScrollFrame, "TOPLEFT", 0, 0)
+    c:SetPoint("TOPLEFT", host, "TOPLEFT", 0, 0)
     c:Hide()
 
     for i = 1, MAX_BRANCH_TEX do
@@ -457,7 +570,25 @@ local function buildNativeCanvas()
                 UIErrorsFrame:AddMessage("请先激活该套天赋后再投入点数", 1.0, 0.1, 0.1, 1.0)
                 return
             end
-            AIO.Handle("SoulcorePage4", "LearnNode", LastState.activeSpec or 0, self.nodeDef.id)
+            local spec = LastState.activeSpec or 0
+            local nd = self.nodeDef
+            local curRank = self.curRank or 0
+            local isKeystone = (nd.tier == 1) and ((nd.id % 100) == 1)
+            if isKeystone and curRank == 0 and self.canLearn then
+                if StaticPopup_Show and StaticPopupDialogs and StaticPopupDialogs["SOULCORE_PAGE4_CONFIRM_KEYSTONE"] then
+                    local tree = getActiveTree()
+                    local meta = getClassMeta()
+                    local branchName = (tree and tree.title) or (meta and meta.title) or nd.name or "第 4 系进阶流派"
+                    local dialog = StaticPopup_Show("SOULCORE_PAGE4_CONFIRM_KEYSTONE", branchName, nd.name or branchName)
+                    if dialog then
+                        dialog.data = { spec = spec, nodeId = nd.id }
+                        return
+                    end
+                end
+                UIErrorsFrame:AddMessage("请先关闭当前弹窗后再确认切换第 4 系进阶流派", 1.0, 0.2, 0.2, 1.0)
+                return
+            end
+            AIO.Handle("SoulcorePage4", "LearnNode", spec, nd.id)
         end)
 
         NodeButtons[idx] = b
@@ -557,13 +688,174 @@ local function updateNativePointsBar(tree)
     end
 end
 
-local function renderPage4NativeView()
-    if not PlayerTalentFrame or not isPage4TabSelected() then return end
-    local c = buildNativeCanvas()
+local StandaloneFrame = nil
+local StandaloneTitle = nil
+local StandaloneSpent = nil
+local StandaloneFree = nil
+local StandaloneBg = {}
+local DragonUIHooksInstalled = false
+local DragonUIPage4Tab = nil
+local DragonUIPage4Btn = nil
+local DragonUISpecBtn = nil
+
+local function isStandaloneShown()
+    return StandaloneFrame and StandaloneFrame:IsShown()
+end
+
+local function isDragonUIActive()
+    return _G.DragonUI_TalentFrame ~= nil
+end
+
+local function shouldUseStandalone(forceStandalone)
+    if forceStandalone then return true end
+    if _G.DragonUI_TalentFrame ~= nil then return true end
+    if _G.TalentedFrame ~= nil then return true end
+    return false
+end
+
+local function buildStandaloneFrame()
+    if StandaloneFrame then return StandaloneFrame end
+    local f = CreateFrame("Frame", "SoulcorePage4StandaloneFrame", UIParent)
+    f:SetSize(356, 452)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+    f:SetFrameStrata("DIALOG")
+    f:SetToplevel(true)
+    f:EnableMouse(true)
+    f:SetMovable(true)
+    f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    f:SetBackdrop({
+        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border",
+        tile = true, tileSize = 32, edgeSize = 24,
+        insets = { left = 6, right = 6, top = 6, bottom = 6 },
+    })
+    f:SetBackdropColor(0.05, 0.05, 0.07, 0.96)
+    f:Hide()
+    tinsert(UISpecialFrames, "SoulcorePage4StandaloneFrame")
+
+    StandaloneTitle = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    StandaloneTitle:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -14)
+    StandaloneTitle:SetText("第 4 系进阶天赋")
+
+    local close = CreateFrame("Button", "SoulcorePage4StandaloneClose", f, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
+
+    local specBtn = CreateFrame("Button", "SoulcorePage4StandaloneSpecBtn", f, "UIPanelButtonTemplate")
+    specBtn:SetSize(96, 22)
+    specBtn:SetPoint("TOPRIGHT", close, "TOPLEFT", -4, -5)
+    specBtn:SetText("职业专精风格")
+    specBtn:SetScript("OnClick", function()
+        if SlashCmdList and SlashCmdList["SOULCORESPEC"] then
+            SlashCmdList["SOULCORESPEC"]()
+        else
+            AIO.Handle("SoulcoreSpecStyle", "RequestSync", true)
+        end
+    end)
+
+    -- 4-quadrant authentic WoW talent painting area
+    local bgHolder = CreateFrame("Frame", nil, f)
+    bgHolder:SetSize(296, 332)
+    bgHolder:SetPoint("TOP", f, "TOP", 0, -48)
+
+    local tl = bgHolder:CreateTexture(nil, "BACKGROUND")
+    tl:SetSize(210, 210); tl:SetPoint("TOPLEFT", bgHolder, "TOPLEFT", 0, 0)
+    local tr = bgHolder:CreateTexture(nil, "BACKGROUND")
+    tr:SetSize(86, 210); tr:SetPoint("TOPRIGHT", bgHolder, "TOPRIGHT", 0, 0)
+    local bl = bgHolder:CreateTexture(nil, "BACKGROUND")
+    bl:SetSize(210, 122); bl:SetPoint("BOTTOMLEFT", bgHolder, "BOTTOMLEFT", 0, 0)
+    local br = bgHolder:CreateTexture(nil, "BACKGROUND")
+    br:SetSize(86, 122); br:SetPoint("BOTTOMRIGHT", bgHolder, "BOTTOMRIGHT", 0, 0)
+    StandaloneBg = {
+        { tex = tl, suffix = "TopLeft" },
+        { tex = tr, suffix = "TopRight" },
+        { tex = bl, suffix = "BottomLeft" },
+        { tex = br, suffix = "BottomRight" },
+    }
+    f.bgHolder = bgHolder
+
+    -- Border frame around canvas
+    local frameBox = CreateFrame("Frame", nil, f)
+    frameBox:SetSize(304, 340)
+    frameBox:SetPoint("CENTER", bgHolder, "CENTER", 0, 0)
+    frameBox:SetBackdrop({
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 14,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    frameBox:SetBackdropBorderColor(0.85, 0.70, 0.28, 0.9)
+
+    -- Bottom points bar
+    StandaloneSpent = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    StandaloneSpent:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 20, 32)
+    StandaloneSpent:SetText("进阶天赋：0")
+
+    StandaloneFree = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    StandaloneFree:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -20, 32)
+    StandaloneFree:SetText("剩余点数：0")
+
+    local tip = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    tip:SetPoint("BOTTOM", f, "BOTTOM", 0, 14)
+    tip:SetText("|cffaaaaaa独立原生面板（不受第三方插件影响）· 可从法术书或职业训练师随时打开|r")
+
+    StandaloneFrame = f
+    return f
+end
+
+local function updateStandaloneChrome(tree)
+    if not StandaloneFrame then return end
+    local meta = getClassMeta()
+    local treeTitle = (tree and tree.title) or (meta and meta.title) or "进阶天赋"
+    local bgName = (tree and tree.bgTexture) or (meta and meta.bgTexture) or "MageFire"
+    local base = "Interface\\TalentFrame\\" .. bgName .. "-"
+    for _, p in ipairs(StandaloneBg) do
+        p.tex:SetTexture(base .. p.suffix)
+    end
+    StandaloneTitle:SetText("|cffffd700" .. treeTitle .. "|r · 第 4 系进阶天赋")
+    local s = LastState
+    local isActiveGrp = isViewingActiveTalentGroup()
+    local spent = (s and isActiveGrp and s.page4Used) or 0
+    local freePts = 0
+    if s and isActiveGrp and s.freePoints ~= nil then
+        freePts = s.freePoints
+    elseif type(GetUnspentTalentPoints) == "function" then
+        freePts = GetUnspentTalentPoints(false, false, (type(GetActiveTalentGroup) == "function" and GetActiveTalentGroup(false, false)) or 1) or 0
+    end
+    StandaloneSpent:SetText(string.format("%s天赋：|cffffffff%d|r / 20", treeTitle, spent))
+    StandaloneFree:SetText(string.format("剩余可用点数：|cffffffff%d|r", freePts))
+end
+
+local function attachCanvasTo(parentFrame)
+    local c = buildNativeCanvas(parentFrame)
+    if not c or not parentFrame then return nil end
+    if c:GetParent() ~= parentFrame then
+        c:SetParent(parentFrame)
+    end
+    c:ClearAllPoints()
+    c:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", 0, 0)
+    c:SetFrameLevel((parentFrame:GetFrameLevel() or 1) + 4)
+    return c
+end
+
+local function renderPage4NativeView(standaloneMode)
+    if standaloneMode == nil then
+        standaloneMode = isStandaloneShown() and not isPage4TabSelected()
+    end
+    if not standaloneMode and (not PlayerTalentFrame or not isPage4TabSelected()) then return end
+    local c
+    if standaloneMode then
+        local sf = buildStandaloneFrame()
+        c = attachCanvasTo(sf.bgHolder)
+    else
+        c = attachCanvasTo(PlayerTalentFrameScrollFrame)
+    end
     if not c then return end
 
-    -- Hide native old-3-tab scroll child & glyph frame & preview bar cleanly
-    PlayerTalentFrame_HideGlyphFrame()
+    if not standaloneMode then
+        -- Hide native old-3-tab scroll child & glyph frame & preview bar cleanly
+        PlayerTalentFrame_HideGlyphFrame()
     if PlayerTalentFrameScrollButtonOverlay then
         UIFrameFlashStop(PlayerTalentFrameScrollButtonOverlay)
         PlayerTalentFrameScrollButtonOverlay:Hide()
@@ -594,12 +886,18 @@ local function renderPage4NativeView()
         end
     end
 
+    end -- end if not standaloneMode
+
     local isActiveGrp = isViewingActiveTalentGroup()
     local tree = getActiveTree()
     local C = getCfg()
 
-    applyNativeBackground(tree, not isActiveGrp)
-    updateNativePointsBar(tree)
+    if standaloneMode then
+        updateStandaloneChrome(tree)
+    else
+        applyNativeBackground(tree, not isActiveGrp)
+        updateNativePointsBar(tree)
+    end
     resetBranchArray()
 
     c:Show()
@@ -753,7 +1051,7 @@ local function renderPage4NativeView()
         HintBanner:Show()
     elseif s and (not s.isUnlocked or s.isPreviewOnly) then
         local clsId = getPlayerClassId()
-        local reqLv = (C and C.GetUnlockLevel and C.GetUnlockLevel(clsId)) or ((clsId == 6) and 55 or 30)
+        local reqLv = (C and C.GetUnlockLevel and C.GetUnlockLevel(clsId)) or ((clsId == 6) and ((C and C.DK_UNLOCK_LEVEL) or 55) or ((C and C.UNLOCK_LEVEL) or 30))
         HintBanner:SetText(string.format("|cffFFD200满 %d 级开放加点（上限 %d 点，与前三系共用总点数）|r", reqLv, C.MAX_POINTS or 20))
         HintBanner:Show()
     else
@@ -964,12 +1262,120 @@ local function installTalentUIHooks()
     syncBottomTabStrip()
 end
 
-local function openPage4TabNow()
+local function openStandaloneNow()
+    local sf = buildStandaloneFrame()
+    sf:Show()
+    sf:Raise()
+    renderPage4NativeView(true)
+end
+
+local function installDragonUIHooks()
+    local dWin = _G.DragonUI_TalentFrame
+    if not dWin then return end
+    if not DragonUIPage4Btn then
+        local btn = CreateFrame("Button", "DragonUI_SoulcorePage4Btn", dWin, "UIPanelButtonTemplate")
+        btn:SetSize(112, 22)
+        btn:SetPoint("TOPRIGHT", dWin, "TOPRIGHT", -34, -28)
+        btn:SetFrameLevel((dWin:GetFrameLevel() or 5) + 12)
+        btn:SetScript("OnClick", function()
+            if isStandaloneShown() then
+                StandaloneFrame:Hide()
+            else
+                PendingOpenTab = true
+                openStandaloneNow()
+                requestSync(true, true)
+            end
+        end)
+        DragonUIPage4Btn = btn
+    end
+    if not DragonUISpecBtn then
+        local sbtn = CreateFrame("Button", "DragonUI_SoulcoreSpecBtn", dWin, "UIPanelButtonTemplate")
+        sbtn:SetSize(104, 22)
+        sbtn:SetPoint("RIGHT", DragonUIPage4Btn, "LEFT", -6, 0)
+        sbtn:SetFrameLevel((dWin:GetFrameLevel() or 5) + 12)
+        sbtn:SetText("职业专精风格")
+        sbtn:SetScript("OnClick", function()
+            if SlashCmdList and SlashCmdList["SOULCORESPEC"] then
+                SlashCmdList["SOULCORESPEC"]()
+            else
+                AIO.Handle("SoulcoreSpecStyle", "RequestSync", true)
+            end
+        end)
+        DragonUISpecBtn = sbtn
+    end
+    if not DragonUIPage4Tab then
+        local tab = CreateFrame("Button", "DragonUI_TalentFrameTab5", dWin, "CharacterFrameTabButtonTemplate")
+        tab:SetID(5)
+        tab:SetFrameLevel((dWin:GetFrameLevel() or 5) + 12)
+        tab:SetScript("OnClick", function()
+            PlaySound("igCharacterInfoTab")
+            PendingOpenTab = true
+            openStandaloneNow()
+            requestSync(true, true)
+        end)
+        tab:SetScript("OnEnter", function(self)
+            local tree = getActiveTree()
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine((tree and tree.title) or "第 4 系进阶天赋", 1.0, 0.82, 0.0)
+            GameTooltip:AddLine("点击打开第 4 系进阶天赋树（独立原生面板）", 0.9, 0.9, 0.9, true)
+            GameTooltip:Show()
+        end)
+        tab:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        DragonUIPage4Tab = tab
+    end
+
+    local tree = getActiveTree()
+    local meta = getClassMeta()
+    local shortTitle = (tree and tree.shortTab) or (meta and meta.shortTab) or "进阶"
+    if DragonUIPage4Btn then
+        DragonUIPage4Btn:SetText("进阶天赋：" .. shortTitle)
+        DragonUIPage4Btn:Show()
+    end
+    if DragonUISpecBtn then
+        DragonUISpecBtn:Show()
+    end
+    if DragonUIPage4Tab then
+        DragonUIPage4Tab:SetText(shortTitle)
+        PanelTemplates_TabResize(DragonUIPage4Tab, 0)
+        local anchor = nil
+        for i = 4, 1, -1 do
+            local t = _G["DragonUI_TalentFrameTab" .. i]
+            if t and t:IsShown() then anchor = t; break end
+        end
+        DragonUIPage4Tab:ClearAllPoints()
+        if anchor then
+            DragonUIPage4Tab:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 4, 0)
+        else
+            DragonUIPage4Tab:SetPoint("TOPLEFT", dWin, "BOTTOMLEFT", 11, 2)
+        end
+        DragonUIPage4Tab:Show()
+    end
+
+    if not DragonUIHooksInstalled then
+        DragonUIHooksInstalled = true
+        dWin:HookScript("OnShow", function()
+            installDragonUIHooks()
+            requestSync(false, false)
+        end)
+    end
+end
+
+_G.SoulcoreSyncDragonUITabs = installDragonUIHooks
+
+local function openPage4TabNow(forceStandalone)
+    installDragonUIHooks()
+    if shouldUseStandalone(forceStandalone) then
+        openStandaloneNow()
+        return
+    end
     if not PlayerTalentFrame and type(TalentFrame_LoadUI) == "function" then
         pcall(TalentFrame_LoadUI)
     end
     installTalentUIHooks()
-    if not PlayerTalentFrame then return end
+    if not PlayerTalentFrame then
+        openStandaloneNow()
+        return
+    end
     if not PlayerTalentFrame:IsShown() then
         ShowUIPanel(PlayerTalentFrame)
     end
@@ -984,11 +1390,14 @@ _G.SoulcorePage4OnConfigReady = function()
     if HooksInstalled then
         syncBottomTabStrip()
     end
+    installDragonUIHooks()
     if PendingOpenTab then
         PendingOpenTab = false
-        openPage4TabNow()
+        openPage4TabNow(false)
+    elseif isStandaloneShown() then
+        renderPage4NativeView(true)
     elseif isPage4TabSelected() then
-        renderPage4NativeView()
+        renderPage4NativeView(false)
     end
 end
 
@@ -997,11 +1406,12 @@ end
 -- ============================================================================
 local Handlers = AIO.AddHandlers("SoulcorePage4", {})
 
-function Handlers.Sync(player, state, openUI)
+function Handlers.Sync(player, state, openUI, forceStandalone)
     LastState = state
     if HooksInstalled then
         syncBottomTabStrip()
     end
+    installDragonUIHooks()
     local shouldSelect = openUI or PendingOpenTab
     local C = getCfg()
     if not C or not C.TREES then
@@ -1010,9 +1420,11 @@ function Handlers.Sync(player, state, openUI)
     end
     PendingOpenTab = false
     if shouldSelect then
-        openPage4TabNow()
+        openPage4TabNow(forceStandalone)
+    elseif isStandaloneShown() then
+        renderPage4NativeView(true)
     elseif isPage4TabSelected() then
-        renderPage4NativeView()
+        renderPage4NativeView(false)
     end
 end
 
@@ -1020,8 +1432,10 @@ function Handlers.LearnResult(player, errCode, state)
     if state then
         LastState = state
     end
-    if isPage4TabSelected() then
-        renderPage4NativeView()
+    if isStandaloneShown() then
+        renderPage4NativeView(true)
+    elseif isPage4TabSelected() then
+        renderPage4NativeView(false)
     end
     if errCode == "OK" then
         PlaySound("igCharacterInfoTab")
@@ -1050,6 +1464,7 @@ Loader:SetScript("OnEvent", function(_, ev, arg1)
         installTalentUIHooks()
     elseif ev == "PLAYER_ENTERING_WORLD" then
         installTalentUIHooks()
+        installDragonUIHooks()
         requestSync(false, true)
     elseif ev == "ACTIVE_TALENT_GROUP_CHANGED" or ev == "CHARACTER_POINTS_CHANGED" or ev == "PLAYER_TALENT_UPDATE" or ev == "PLAYER_LEVEL_UP" then
         if PlayerTalentFrame and PlayerTalentFrame:IsShown() then

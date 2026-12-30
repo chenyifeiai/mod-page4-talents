@@ -8,6 +8,7 @@
 
 #include "Configuration/Config.h"
 #include "Log.h"
+#include "Page4GlyphEffects.h"
 #include "Page4TalentCoefficients.h"
 #include "Page4TalentEffects.h"
 #include "Page4TalentLedger.h"
@@ -142,6 +143,7 @@ namespace
         {
             sPage4TalentLedger->OnWorldUpdate(diff);
             sPage4EffectState->OnWorldUpdate(diff);
+            Page4Glyphs::OnGlyphWorldUpdate(diff);
         }
 
         void OnStartup() override
@@ -184,7 +186,9 @@ namespace
                 PLAYERHOOK_ON_PLAYER_JUST_DIED,
                 PLAYERHOOK_ON_SPELL_CAST,
                 PLAYERHOOK_ON_EQUIP,
-                PLAYERHOOK_ON_UNEQUIP_ITEM
+                PLAYERHOOK_ON_UNEQUIP_ITEM,
+                PLAYERHOOK_ON_LEVEL_CHANGED,
+                PLAYERHOOK_ON_AFTER_UPDATE_MAX_HEALTH
             })
         {
         }
@@ -247,6 +251,16 @@ namespace
         void OnPlayerUnequip(Player* player, Item* item) override
         {
             sPage4TalentLedger->OnPlayerUnequip(player, item);
+        }
+
+        void OnPlayerLevelChanged(Player* player, uint8 /*oldLevel*/) override
+        {
+            sPage4EffectState->OnPlayerLevelChanged(player);
+        }
+
+        void OnPlayerAfterUpdateMaxHealth(Player* player, float& value) override
+        {
+            sPage4EffectState->OnPlayerAfterUpdateMaxHealth(player, value);
         }
     };
 }

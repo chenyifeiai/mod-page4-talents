@@ -8,6 +8,7 @@
 #include "Define.h"
 
 class Player;
+class Unit;
 
 namespace Page4Glyphs
 {
@@ -16,11 +17,22 @@ namespace Page4Glyphs
     // socketed AND the matching Page 4 node / Spec Style passive aura currently active.
     bool IsGlyphActive(Player* player, uint32 glyphAuraId);
 
-    // Per-player ICD helper (zero global locks, zero DB access).
+    // Thread-safe per-player ICD helper (zero DB access).
     bool ConsumePlayerGlyphIcd(Player* player, uint32 glyphAuraId, uint32 icdMs);
 
-    // Clears runtime ICD/reflect budgets for a player (logout / spec switch).
+    // Deals non-proc reflect/riposte sub-damage strictly bounded by the player's rolling <=3% MaxHP/s cap.
+    void DealCappedReflectSubDamage(Player* victim, Unit* attacker, uint32 subSpellId, uint32 rawDmg);
+
+    // Clears runtime ICD/reflect/zone/spellmod budgets for a player (logout / spec switch).
     void ClearPlayerGlyphState(uint32 guidLow);
+
+    // Per-tick driver for timed glyph ground zones & aura pulses (85061 / 85083 / 85088 / 85092).
+    void OnGlyphWorldUpdate(uint32 diff);
+
+    // Spawns a non-proc periodic direct-damage ground zone tied to caster (85061 quicksand / 85092 spore mist).
+    void SpawnGlyphGroundZone(Player* caster, uint32 glyphAuraId, uint32 subSpellId,
+        float x, float y, float z, float radius, uint32 maxTargets,
+        uint32 totalTicks, uint32 tickDamage, bool addHighThreat, bool applySlow);
 }
 
 void AddSC_mod_page4_glyph_effects();

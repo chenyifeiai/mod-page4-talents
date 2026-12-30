@@ -74,6 +74,11 @@ local VALID_ERROR_CODES = {
     DB_COMMIT_FAILED       = true,
 }
 
+local ROOT_NODE_BY_CLASS = {
+    [1] = 101, [2] = 201, [3] = 301, [4] = 401, [5] = 501,
+    [6] = 601, [7] = 701, [8] = 801, [9] = 901, [11] = 1101,
+}
+
 local warnedUnbound = false
 
 local function hasAleBindings()
@@ -190,6 +195,16 @@ function Handlers.LearnNode(player, requestedSpec, nodeId)
         errCode = "INVALID_PLAYER"
     end
 
+    if errCode == "OK" then
+        local cls = (type(player.GetClass) == "function") and player:GetClass() or nil
+        local rootNodeId = cls and ROOT_NODE_BY_CLASS[cls] or nil
+        if rootNodeId and nodeId == rootNodeId and type(_G.SoulcoreFusion_CancelTrialOnFormal) == "function" then
+            pcall(_G.SoulcoreFusion_CancelTrialOnFormal, player)
+        end
+        if type(_G.SoulcoreSpec_InvalidatePage4Cache) == "function" then
+            pcall(_G.SoulcoreSpec_InvalidatePage4Cache, player)
+        end
+    end
     local snap = safeBuildSnapshot(player)
     AIO.Handle(player, AIO_NAMESPACE, MSG_LEARN_RESULT, errCode, snap)
 end
@@ -198,3 +213,73 @@ end
 Handlers._CONTRACT_IN = { MSG_REQUEST_SYNC, MSG_LEARN_NODE }
 
 print("[mod-page4-talents] 03_Page4Talent_Server.lua loaded (bound to ALE global BuildPage4Snapshot/HandleLuaLearnRequest; runtime fail-closed if patch not applied).")
+
+-- ============================================================================
+-- Native Addon-Proof Entrypoints: Spellbook 4th-Spec Tab + Class Trainer Cast
+-- ============================================================================
+local TRAINER_OPEN_SPELL = 90508
+local SPEC_TRAINER_OPEN_SPELL = 90509
+local TOGGLE_SPELL_BY_CLASS = {
+    [1] = 90511, [2] = 90512, [3] = 90513, [4] = 90514, [5] = 90515,
+    [6] = 90516, [7] = 90517, [8] = 90518, [9] = 90519, [11] = 90520,
+}
+local SPEC_SPELL_BY_CLASS = {
+    [1] = 90521, [2] = 90522, [3] = 90523, [4] = 90524, [5] = 90525,
+    [6] = 90526, [7] = 90527, [8] = 90528, [9] = 90529, [11] = 90530,
+}
+local TOGGLE_SPELL_SET = { [TRAINER_OPEN_SPELL] = true }
+for _, sid in pairs(TOGGLE_SPELL_BY_CLASS) do TOGGLE_SPELL_SET[sid] = true end
+
+local function isHumanRealPlayer(player)
+    if not player then return false end
+    local ok, bot = pcall(function() return player.IsBot and player:IsBot() end)
+    if ok and bot then return false end
+    local ok2, nm = pcall(function() return player.GetAccountName and player:GetAccountName() end)
+    if ok2 and type(nm) == "string" and nm:upper():sub(1, 6) == "RNDBOT" then return false end
+    return true
+end
+
+local function ensureNativeEntrySpells(player)
+    if not isHumanRealPlayer(player) then return end
+    if (player:GetLevel() or 0) < 10 then return end
+    local cls = player:GetClass()
+    local s1 = TOGGLE_SPELL_BY_CLASS[cls]
+    local s2 = SPEC_SPELL_BY_CLASS[cls]
+    if s1 and not player:HasSpell(s1) then
+        player:LearnSpell(s1)
+    end
+    if s2 and not player:HasSpell(s2) then
+        player:LearnSpell(s2)
+    end
+end
+
+if type(RegisterPlayerEvent) == "function" then
+    RegisterPlayerEvent(3, function(_, player)
+        pcall(ensureNativeEntrySpells, player)
+    end)
+    RegisterPlayerEvent(13, function(_, player)
+        pcall(ensureNativeEntrySpells, player)
+    end)
+    RegisterPlayerEvent(5, function(_, player, spell)
+        if not player or not spell or not isHumanRealPlayer(player) then return end
+        local sid = spell:GetEntry()
+        if not TOGGLE_SPELL_SET[sid] then return end
+        if not hasAleBindings() then return end
+        local ok, raw = pcall(_G.BuildPage4Snapshot, player)
+        if ok and raw then
+            local snap = normalizeSnapshot(raw)
+            if snap then
+                AIO.Handle(player, AIO_NAMESPACE, MSG_SYNC, snap, true, true)
+            end
+        end
+    end)
+end
+
+if type(GetPlayersInWorld) == "function" then
+    local online = GetPlayersInWorld()
+    if type(online) == "table" then
+        for _, p in ipairs(online) do
+            pcall(ensureNativeEntrySpells, p)
+        end
+    end
+end

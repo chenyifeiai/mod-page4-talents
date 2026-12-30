@@ -12,9 +12,13 @@
 #include "SharedDefines.h"
 
 #include <array>
+#include <deque>
+#include <map>
+#include <mutex>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 class Creature;
@@ -22,6 +26,7 @@ class Item;
 class Player;
 class Spell;
 class Unit;
+struct SpellModifier;
 
 namespace Page4Talents
 {
@@ -218,15 +223,37 @@ namespace Page4Talents
     {
         // Mage · Timeweaver runtime state
         std::vector<ObjectGuid> mageBeacons;
+        std::unordered_map<uint64, uint32> mageWoundRewindTargetIcdMs;
+        std::unordered_set<uint64> mageRewindFieldActiveAllies;
+        std::unordered_map<uint64, uint32> mageRewindFieldRecordedDmg;
+        uint32 mageEvocationLastTickMs = 0;
 
         // DK · Necromancer runtime state
         RollingWindowCapTracker dkRpCapTracker{ RollingWindowCapTracker::DEFAULT_WINDOW_MS };
         std::unordered_map<uint64, uint32> dkPlagueTargetIcdMs;
         uint32 dkBoneBoltCastCount = 0;
+        bool dkSoulInfusionReady = false;
+        uint32 dkSoulInfusionLastMs = 0;
+        int32 dkAppliedSpellCritRating = 0;
+        int32 dkAppliedSpellHasteRating = 0;
+        SpellModifier* dkLichFormCastMod = nullptr;
+        SpellModifier* dkSoulInfusionCostMod = nullptr;
+        int32 dk85054PendingMicroShield = 0;
+        bool dk85054MicroShieldActive = false;
         std::vector<ObjectGuid> dkFrostboneSummons;
 
         // Shaman · Earthwarden runtime state
         bool shamanStanceActive = false;
+        bool shamanEarthTotemActive = false;
+        float shamanAppliedMailArmorFlat = 0.0f;
+        float shamanAppliedBlockValueFlat = 0.0f;
+        float shamanAppliedMaelstromArmorFlat = 0.0f;
+        uint32 shamanMaelstromArmorStartMs = 0;
+        Spell const* shamanMaelstromPendingSpell = nullptr;
+        uint32 shamanMaelstrom5StackPendingMs = 0;
+        uint32 shamanSelfEarthShieldLastMs = 0;
+        uint32 shamanMaelstromHitLastMs = 0;
+        uint32 shamanTitanSpikeLastMs = 0;
         RollingWindowCapTracker shamanManaCapTracker{ RollingWindowCapTracker::DEFAULT_WINDOW_MS };
         RollingWindowCapTracker shamanSelfHealCapTracker{ RollingWindowCapTracker::DEFAULT_WINDOW_MS };
         std::vector<ObjectGuid> shamanEarthElemSummons;
@@ -248,7 +275,7 @@ namespace Page4Talents
         bool rogueStanceActive = false;
         uint32 rogueRiposteLastMs = 0;
         uint32 rogueBloodDanceLastMs = 0;
-        uint32 rogueThroatSealUntilMs = 0;
+        uint32 rogueThroatSealStartMs = 0;
         RollingWindowCapTracker rogueSelfHealCapTracker{ RollingWindowCapTracker::DEFAULT_WINDOW_MS };
 
         // Priest · Seraphim runtime state
@@ -269,7 +296,10 @@ namespace Page4Talents
         uint32 druidVerdantSapLastMs = 0;
         uint32 druidSymbiosisManaLastMs = 0;
         uint32 druidIronbarkReflectLastMs = 0;
+        uint32 druidTreantFrenzyStartMs = 0;
+        uint32 druidTreantFrenzyDurationMs = 0;
         std::vector<ObjectGuid> druidAncientTreantSummons;
+        std::unordered_set<uint64> druidSaplingSummonGuids;
     };
 
     class Page4EffectStateMgr
@@ -317,6 +347,34 @@ namespace Page4Talents
         [[nodiscard]] std::size_t GetActiveShamanStanceCount() const { return _activeShamanStanceGuids.size(); }
 
         void OnPlayerSpellCast(Player* player, Spell* spell);
+        void OnPlayerLevelChanged(Player* player);
+        void OnPlayerAfterUpdateMaxHealth(Player* player, float& value);
+
+        // Batch-1 stat & mechanic synchronization helpers
+        void SyncDkSoulInfusionStats(Player* player);
+        void ClearDkSoulInfusionStats(Player* player);
+        void SetDkLichFormCastMod(Player* player, bool apply);
+        void SetDkSoulInfusionCostMod(Player* player, uint8 rank, bool apply);
+        void ApplyDk85054MicroShield(Player* dk);
+        bool ConsumeDk85054PendingMicroShield(uint32 guidLow, int32& outAmount);
+        bool ConsumeDk85054MicroShieldActive(uint32 guidLow);
+        void SyncShamanTankStatMods(Player* player);
+        void ClearShamanTankStatMods(Player* player);
+        void SyncShamanMaelstromArmor(Player* player, bool apply);
+        void MarkShamanMaelstromWavePending(uint32 guidLow, Spell const* spell);
+        bool ConsumeShamanMaelstromWavePending(uint32 guidLow, Spell const* spell);
+        void RegisterMageEvocationChannel(Player* mage);
+        void BeginMageRewindField(uint32 mageGuidLow);
+        void RefreshMageRewindFieldAllies(uint32 mageGuidLow, std::vector<Player*> const& allies);
+        std::unordered_map<uint64, uint32> FinishMageRewindField(uint32 mageGuidLow);
+        void RecordPlayerIncomingDamage(Player* victim, uint32 damage, uint32 nowMs);
+        [[nodiscard]] uint32 GetPlayerRecentIncomingDamage(uint32 guidLow, uint32 windowMs, uint32 nowMs);
+        void RecordMageRewindFieldDamage(Player* victim, uint32 damage);
+        [[nodiscard]] static bool HasActiveEarthTotem(Player const* shaman);
+        [[nodiscard]] bool IsDruidTreantFrenzyActive(uint32 guidLow) const;
+        void TriggerDruidTreantFrenzy(Player* druid, uint32 durationMs);
+        void MarkDruidSaplingSummon(Player* druid, ObjectGuid summonGuid);
+        [[nodiscard]] bool IsDruidSaplingSummon(uint32 druidGuidLow, ObjectGuid summonGuid) const;
 
         void RegisterMageBeacon(Player* mage, ObjectGuid targetGuid);
         void UnregisterMageBeacon(uint32 mageGuidLow, ObjectGuid targetGuid);
@@ -345,9 +403,14 @@ namespace Page4Talents
         [[nodiscard]] static bool HasValidWarriorGladiatorWeapons(Player const* player);
         [[nodiscard]] static bool HasValidDualWieldMeleeWeapons(Player const* player);
 
-        std::unordered_map<uint32, Page4PlayerRuntimeState> _states;
+        mutable std::recursive_mutex _stateMutex;
+        std::map<uint32, Page4PlayerRuntimeState> _states;
         std::set<uint32> _activeShamanStanceGuids;
         std::unordered_set<uint32> _pendingRockbiterRecheckGuids;
+        std::unordered_set<uint32> _activeEvocationMageGuids;
+        std::unordered_set<uint32> _activeMaelstromArmorGuids;
+        std::unordered_set<uint32> _activeRewindFieldMageGuids;
+        std::unordered_map<uint32, std::deque<std::pair<uint32, uint32>>> _recentDamageHistory;
         uint32 _stancePollIntervalMs = PAGE4_DEFAULT_SHAMAN_STANCE_POLL_INTERVAL_MS;
         uint32 _stancePollAccumMs = 0;
         uint32 _stancePollMaxPerTick = PAGE4_DEFAULT_SHAMAN_STANCE_POLL_MAX_PER_TICK;

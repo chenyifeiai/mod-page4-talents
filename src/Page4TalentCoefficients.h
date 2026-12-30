@@ -211,7 +211,7 @@ namespace Page4Talents
         inline constexpr double BOSS_CRIT_REDUCTION_TOTAL_CAP = 0.056; // 5.6%
         inline constexpr double MAIL_ARMOR_BONUS = 0.65;
         inline constexpr double SHIELD_BLOCK_VALUE_BONUS = 0.35;
-        inline constexpr double TANK_DPS_RATIO_CAP = 0.60;
+        inline constexpr double TANK_DPS_RATIO_CAP = 0.55;
         inline constexpr double EARTH_HOWL_RANGE_YARDS = 30.0;
         inline constexpr std::uint32_t EARTH_HOWL_CD_SEC = 8;
 
@@ -229,7 +229,7 @@ namespace Page4Talents
         inline constexpr double EARTH_SHATTER_BASE_DMG_MAX = 260.0;
         inline constexpr double EARTH_SHATTER_AP_COEFF = 0.35;
         // 单一可调伤害缩放常量：木桩实测后置（不编实测数）。
-        // 校准口径：坦克总 DPS <= 同装等输出萨 60%（TANK_DPS_RATIO_CAP）。
+        // 校准口径：坦克总 DPS <= 同装等输出萨 55%（TANK_DPS_RATIO_CAP，按 #1436/#1437 红线对齐）。
         inline constexpr double EARTH_SHATTER_DMG_TUNE_SCALE = 1.0;
         inline constexpr std::array<double, 3> EARTH_SHATTER_EXTRA_THREAT = { 0.20, 0.35, 0.50 };
         inline constexpr double EARTH_SHATTER_ATTACK_SPEED_SLOW = 0.10;
@@ -358,7 +358,7 @@ namespace Page4Talents
     namespace RogueBladeDancer
     {
         inline constexpr double BASE_PHYS_DR = 0.18;
-        inline constexpr double TANK_DPS_KEEP_MULT = 0.60; // -40% total damage dealt (<=60% DPS cap)
+        inline constexpr double TANK_DPS_KEEP_MULT = 0.55; // -45% total damage dealt (<=55% DPS cap, #1436/#1437)
         inline constexpr double THREAT_MULT_BASE = 2.15;
         inline constexpr double THREAT_MULT_CAP = 2.60;
         inline constexpr std::array<double, 3> SWORDHEART_EXTRA_DR = { 0.03, 0.06, 0.09 };
@@ -412,7 +412,7 @@ namespace Page4Talents
     {
         inline constexpr double BASE_PHYS_DR = 0.28;
         inline constexpr double BASE_MAGIC_DR = 0.10;
-        inline constexpr double TANK_DPS_KEEP_MULT = 0.60; // -40% total damage dealt (<=60% DPS cap)
+        inline constexpr double TANK_DPS_KEEP_MULT = 0.55; // -45% total damage dealt (<=55% DPS cap, #1436/#1437)
         inline constexpr double THREAT_MULT_BASE = 2.15;
         inline constexpr double THREAT_MULT_CAP = 2.60;
         inline constexpr double DEMONIC_SLASH_SP_COEFF = 0.38;
