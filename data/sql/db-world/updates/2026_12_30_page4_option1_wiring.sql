@@ -2,8 +2,8 @@
 -- Soulcore Page 4 Talents — Option 1 Full Runtime Wiring SQL (2026-12-30)
 -- 1) Binds newly implemented Batch-1 AuraScripts cleanly & idempotently:
 --      83025 (巫妖形态)     -> spell_page4_dk_lich_form
---      83028 (死灵狂热)     -> spell_page4_dk_necro_frenzy
 --      83127 (时光回溯领域) -> spell_page4_mage_rewind_field
+--    (Note: 83028 死灵狂热 already uses native SPELL_AURA_MOD_MELEE_HASTE [138] in acore_world.spell_dbc!)
 -- 2) Binds engine-level spell_proc + AuraScripts for confirmed melee outcomes:
 --      83623 (剑幕护盾)                  -> Dodge/Parry proc for Glyph 85031 (还击剑罡)
 --      85004 / 85010 / 85054 / 85062    -> spell_page4_glyph_melee_hit_proc (Taken Melee Normal/Crit)
@@ -22,7 +22,6 @@ WHERE (`spell_id` = 83025 AND `ScriptName` = 'spell_page4_dk_lich_form')
 
 INSERT INTO `spell_script_names` (`spell_id`, `ScriptName`) VALUES
 (83025, 'spell_page4_dk_lich_form'),
-(83028, 'spell_page4_dk_necro_frenzy'),
 (83127, 'spell_page4_mage_rewind_field'),
 (85004, 'spell_page4_glyph_melee_hit_proc'),
 (85010, 'spell_page4_glyph_melee_hit_proc'),
